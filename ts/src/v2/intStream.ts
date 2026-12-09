@@ -97,16 +97,37 @@ export function decodeIntStreamHeader02(
 export function decodeUint32Stream02(buffer: Uint8Array, offset: IntWrapper, impliedCount: number): Uint32Array {
     const { logical, physical, numValues, byteLength } = decodeIntStreamHeader02(buffer, offset, impliedCount);
 
-    // TODO: the other physical and logical encodings.
-    if (logical !== IntLogical02.None || physical > IntPhysical02.None) {
-        throw new Error(
-            `v2 integer streams of logical ${IntLogical02[logical]} with physical field ${physical} are not supported yet`,
-        );
+    // TODO: the other logical encodings.
+    if (logical !== IntLogical02.None) {
+        throw new Error(`v2 integer streams of logical ${IntLogical02[logical]} are not supported yet`);
     }
-    if (byteLength !== numValues * Uint32Array.BYTES_PER_ELEMENT) {
-        throw new Error(`A v2 integer stream of ${numValues} raw words cannot be ${byteLength} bytes long`);
+    switch (physical) {
+        case IntPhysical02.NoneWithoutLength:
+        case IntPhysical02.None:
+            if (byteLength !== numValues * Uint32Array.BYTES_PER_ELEMENT) {
+                throw new Error(`A v2 integer stream of ${numValues} raw words cannot be ${byteLength} bytes long`);
+            }
+            return decodeUint32sLE(buffer, offset, numValues);
+        case IntPhysical02.Varint: {
+            const tooShort = () =>
+                new Error(`A v2 integer stream of ${numValues} varints does not fit in its ${byteLength} bytes`);
+            // A varint is at least one byte, which rules a count out before anything is allocated for it.
+            if (numValues > byteLength) {
+                throw tooShort();
+            }
+            const end = offset.get() + byteLength;
+            const values = decodeVarintInt32(buffer, offset, numValues);
+            if (offset.get() > end) {
+                throw tooShort();
+            }
+            // Bytes the varints leave unread are skipped.
+            offset.set(end);
+            return values;
+        }
+        default:
+            // TODO: FastPFOR128.
+            throw new Error(`v2 integer streams of physical field ${physical} are not supported yet`);
     }
-    return decodeUint32sLE(buffer, offset, numValues);
 }
 
 /**

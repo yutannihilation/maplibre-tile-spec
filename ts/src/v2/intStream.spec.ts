@@ -49,6 +49,26 @@ describe("v2 integer stream", () => {
         expect(decodeInt32Stream02(bytes, new IntWrapper(0), values.length)).toEqual(values);
     });
 
+    it("round-trips unsigned values as varints", () => {
+        const values = new Uint32Array([0, 127, 128, 0xffffffff]);
+        const bytes = encodeUint32Stream02(values, values.length, IntPhysical02.Varint);
+
+        // The encoding byte names physical 10, and the byte length of 1 + 1 + 2 + 5 varint bytes follows it.
+        expect(Array.from(bytes.subarray(0, 2))).toEqual([IntPhysical02.Varint << PHYSICAL_SHIFT, 9]);
+        expect(decodeUint32Stream02(bytes, new IntWrapper(0), values.length)).toEqual(values);
+    });
+
+    it("round-trips signed values as zigzag varints", () => {
+        const values = new Int32Array([0, -1, 1, -2147483648, 2147483647]);
+        const bytes = encodeInt32Stream02(values, values.length, IntPhysical02.Varint);
+
+        // Read as unsigned, the same stream gives the zigzag words.
+        expect(decodeUint32Stream02(bytes, new IntWrapper(0), values.length)).toEqual(
+            new Uint32Array([0, 1, 2, 0xffffffff, 0xfffffffe]),
+        );
+        expect(decodeInt32Stream02(bytes, new IntWrapper(0), values.length)).toEqual(values);
+    });
+
     it("rejects a logical encoding the Int family does not have", () => {
         const bytes = new Uint8Array([6 << LOGICAL_SHIFT]);
 
