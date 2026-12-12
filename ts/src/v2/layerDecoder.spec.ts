@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import IntWrapper from "../decoding/intWrapper.ts";
 import { concatenateBuffers } from "../encoding/encodingUtils.ts";
 import { GEOMETRY_TYPE } from "../vector/geometry/geometryType.ts";
 import {
@@ -11,6 +12,7 @@ import {
     SHARED_ENCODED_BIT,
 } from "./layerDecoder.ts";
 import { encodeLayerHeader02 } from "./layerEncoder.ts";
+import { decodeStream02, decodeU32Stream02, StreamFamily02 } from "./streamDecoder.ts";
 import { bitsOf, readSynthetic, V2_SYNTHETICS, v2LayerBodies } from "./v2TestUtils.ts";
 
 const POINTS_HEADER: LayerHeader02 = {
@@ -210,5 +212,41 @@ describe("v2 shared presence fields", () => {
         expect(() => decodeLayer02(body)).toThrow(
             "The v2 layer body ends before its shared presence field 0 encoding byte",
         );
+    });
+});
+
+describe("v2 types stream", () => {
+    describe("matches the geometry types of every synthetic that has one", () => {
+        // The types stream leads the geometry section when the layer has no uniform geometry type.
+        // TessPolygons is left out: it stores no outlines, so its Polygon features decode as MultiPolygons.
+        const fixtures = readdirSync(V2_SYNTHETICS)
+            .filter((file) => file.endsWith(".mlt"))
+            .map((file) => {
+                // Note: This test assumes that every synthetic holds exactly one v2 layer.
+                const [body] = v2LayerBodies(readSynthetic(file));
+                return { file, layer: decodeLayer02(body) };
+            })
+            .filter(
+                ({ layer: { header } }) =>
+                    header.uniformGeometryType === null && header.geometryLayout !== GeoLayout02.TessPolygons,
+            );
+
+        it.each(fixtures)("$file", ({ file, layer }) => {
+            const { features } = JSON.parse(
+                readFileSync(path.join(V2_SYNTHETICS, file.replace(/\.mlt$/, ".json")), "utf-8"),
+            ) as { features: { geometry: { type: string } }[] };
+
+            const stream = decodeStream02(
+                layer.rest,
+                new IntWrapper(0),
+                StreamFamily02.Int32,
+                layer.header.featureCount,
+            );
+            const types = decodeU32Stream02(stream);
+
+            expect(Array.from(types, (type) => GEOMETRY_TYPE[type])).toEqual(
+                features.map((feature) => feature.geometry.type.toUpperCase()),
+            );
+        });
     });
 });
