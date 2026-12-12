@@ -1,6 +1,6 @@
 import { decodeFastPfor128 } from "../codecs/fastpfor/fastPfor128.ts";
 import { PresenceCoding, skipPresence } from "../codecs/presence.ts";
-import { decodeZigZagInt64Value } from "../codecs/zigZag.ts";
+import { decodeZigZagInt32, decodeZigZagInt64Value } from "../codecs/zigZag.ts";
 import { decodeUint32sLE } from "../decoding/decodingUtils.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 
@@ -348,6 +348,14 @@ export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
         );
     }
     return decodeUint32sLE(payload, new IntWrapper(0), numValues);
+}
+
+/**
+ * Decodes the payload of a signed 32-bit integer stream, which stores its values as zigzag words.
+ * Supports what `decodeU32Stream02` supports.
+ */
+export function decodeI32Stream02(stream: Stream02): Int32Array {
+    return decodeZigZagInt32(decodeU32Stream02(stream));
 }
 
 function encodingByteError(encodingByte: number, problem: string): Error {

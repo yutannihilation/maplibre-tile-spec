@@ -1,6 +1,6 @@
 import { encodeFastPfor128 } from "../codecs/fastpfor/fastPfor128.ts";
 import { encodeVarintInt32, encodeVarintInt64 } from "../codecs/varint.ts";
-import { encodeZigZagInt64Value } from "../codecs/zigZag.ts";
+import { encodeZigZagInt32, encodeZigZagInt64Value } from "../codecs/zigZag.ts";
 import { assertUint, concatenateBuffers, encodeUint32sLE } from "../encoding/encodingUtils.ts";
 import {
     EXPLICIT_COUNT_BIT,
@@ -57,6 +57,11 @@ export function encodeU32Stream02(values: Uint32Array, physical: Physical02): St
         payload = encodeFastPfor128(values);
     }
     return { header: { logical: Logical02.None, physical, numValues: values.length }, payload };
+}
+
+/** Writes signed `values` as a logical `None` stream of zigzag words. The inverse of `decodeI32Stream02`. */
+export function encodeI32Stream02(values: Int32Array, physical: Physical02): Stream02 {
+    return encodeU32Stream02(encodeZigZagInt32(values), physical);
 }
 
 function writeStream(

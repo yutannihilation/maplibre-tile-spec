@@ -3,6 +3,7 @@ import { encodePresence, PresenceCoding } from "../codecs/presence.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 import { encodeUint32sLE } from "../encoding/encodingUtils.ts";
 import {
+    decodeI32Stream02,
     decodeStream02,
     decodeStrStream02,
     decodeU32Stream02,
@@ -12,7 +13,7 @@ import {
     StrLayout02,
     StreamFamily02,
 } from "./streamDecoder.ts";
-import { encodeStream02, encodeStrStream02, encodeU32Stream02 } from "./streamEncoder.ts";
+import { encodeI32Stream02, encodeStream02, encodeStrStream02, encodeU32Stream02 } from "./streamEncoder.ts";
 
 describe("encodeStream02", () => {
     it("round-trips VarInt values under the implied count without writing it", () => {
@@ -241,5 +242,25 @@ describe("encodeStream02", () => {
         expect(() => encodeStream02({ header, payload: new Uint8Array() }, StreamFamily02.Vertex, 0)).toThrow(
             "A z axis cannot encode the step 10^5 m: it holds -3..4",
         );
+    });
+});
+
+describe("encodeI32Stream02", () => {
+    it("round-trips signed values as raw zigzag words", () => {
+        const values = Int32Array.of(0, -1, 1, -2147483648, 2147483647);
+        const bytes = encodeStream02(encodeI32Stream02(values, Physical02.None), StreamFamily02.Int32, 5);
+        const stream = decodeStream02(bytes, new IntWrapper(0), StreamFamily02.Int32, 5);
+        // Read as unsigned, the same stream gives the zigzag words.
+        expect(decodeU32Stream02(stream)).toEqual(Uint32Array.of(0, 1, 2, 0xffffffff, 0xfffffffe));
+        expect(decodeI32Stream02(stream)).toEqual(values);
+    });
+
+    it("round-trips signed values as zigzag VarInts", () => {
+        const values = Int32Array.of(0, -1, 1, -2147483648, 2147483647);
+        const bytes = encodeStream02(encodeI32Stream02(values, Physical02.VarInt), StreamFamily02.Int32, 5);
+        const stream = decodeStream02(bytes, new IntWrapper(0), StreamFamily02.Int32, 5);
+        // Read as unsigned, the same stream gives the zigzag words.
+        expect(decodeU32Stream02(stream)).toEqual(Uint32Array.of(0, 1, 2, 0xffffffff, 0xfffffffe));
+        expect(decodeI32Stream02(stream)).toEqual(values);
     });
 });
