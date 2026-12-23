@@ -276,9 +276,9 @@ describe("decodeU32Stream02", () => {
         expect(() => decodeU32Stream02(stream)).toThrow("The v2 stream ends inside its payload");
     });
 
-    it("refuses to decode a Delta payload yet", () => {
-        const stream = decodeStream02(Uint8Array.of(0x18, 0x01, 0x02), new IntWrapper(0), StreamFamily02.Int32, 1);
-        expect(() => decodeU32Stream02(stream)).toThrow("Decoding a Delta stream is not supported yet");
+    it("refuses to decode a Delta2 payload yet", () => {
+        const stream = decodeStream02(Uint8Array.of(0x58, 0x01, 0x02), new IntWrapper(0), StreamFamily02.Int32, 1);
+        expect(() => decodeU32Stream02(stream)).toThrow("Decoding a Delta2 stream is not supported yet");
     });
 });
 

@@ -21,6 +21,7 @@ import {
     decodeStrStream02,
     decodeU32Stream02,
     decodeU8Stream02,
+    storesDifferences02,
     Logical02,
     Physical02,
     type Stream02,
@@ -189,9 +190,6 @@ function decodeStrings02(
         throw new Error(`A ${Logical02[blob.header.logical]} v2 Values blob is not supported yet`);
     }
     const { header } = leading;
-    if (header.logical !== Logical02.None) {
-        throw new Error(`${Logical02[header.logical]} v2 string lengths are not supported yet`);
-    }
     // Checked before decoding, since a decoder allocates for the count the tile claims.
     if (impliedCount !== null && header.numValues !== impliedCount) {
         throw new Error(
@@ -201,7 +199,8 @@ function decodeStrings02(
     const lengths = decodeU32Stream02(leading);
     // Bytes past the last string are allowed, so they are dropped here, after being checked as UTF-8.
     const end = checkStrings02(lengths, blob.payload, what);
-    return { strings: { lengths, bytes: blob.payload.subarray(0, end) }, physical: header.physical };
+    const physical = "physical" in header ? header.physical : Physical02.None;
+    return { strings: { lengths, bytes: blob.payload.subarray(0, end) }, physical };
 }
 
 /**
@@ -291,8 +290,8 @@ function scalarColumn(
     }
     const stream = decodeStreamPayload02(data, offset, pending);
     const column = intColumn(type, name, presence, stream);
-    // The stream decoders decode only logical None, whose header has a physical field.
-    const { physical } = stream.header as { physical: Physical02 };
+    // Only a stream with a physical field can be written back so far.
+    const physical = "physical" in stream.header ? stream.header.physical : Physical02.None;
     return { column, physical };
 }
 
@@ -304,13 +303,21 @@ function intColumn(type: IntDataType02, name: string, presence: ColumnPresence02
         case DataType02.UInt32:
             return { type, name, presence, values: decodeU32Stream02(stream) };
         case DataType02.Int32:
-            return { type, name, presence, values: decodeZigZagInt32(decodeU32Stream02(stream)) };
+            return { type, name, presence, values: decodeInt32s(stream) };
         case DataType02.UInt8:
             return { type, name, presence, values: decodeU8Stream02(stream) };
         case DataType02.Int8:
             // A byte zigzag-decodes to -128..=127, so every value fits.
             return { type, name, presence, values: Int8Array.from(decodeU8Stream02(stream), decodeZigZagInt32Value) };
     }
+}
+
+/** The values of an `Int32` column: differences add up to them, and any other word is one zigzag-encoded. */
+function decodeInt32s(stream: Stream02): Int32Array {
+    const words = decodeU32Stream02(stream);
+    return storesDifferences02(stream.header.logical)
+        ? new Int32Array(words.buffer, words.byteOffset, words.length)
+        : decodeZigZagInt32(words);
 }
 
 /** Reads the stream set of a string column, whose lengths number one per feature with a value. */

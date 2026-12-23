@@ -113,7 +113,6 @@ const NOT_SUPPORTED_YET = new Set([
     "raw_float_physical_varint.mlt",
     "rle_byte_value_missing.mlt",
     "rle_odd_varint_count.mlt",
-    "rle_run_length_overflow.mlt",
     "rle_runs_sum_mismatch.mlt",
     "shared_dict_child_count_past_layer_end.mlt",
     "shared_dict_child_names_duplicate.mlt",

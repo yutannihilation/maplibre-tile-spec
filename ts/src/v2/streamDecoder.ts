@@ -1,7 +1,7 @@
 import { decodeFastPfor128 } from "../codecs/fastpfor/fastPfor128.ts";
 import { decodePresence, PresenceCoding, skipPresence } from "../codecs/presence.ts";
 import { readBigVarint02, readVarint02 } from "../codecs/varint.ts";
-import { decodeZigZagInt64Value } from "../codecs/zigZag.ts";
+import { decodeZigZagInt32Value, decodeZigZagInt64Value } from "../codecs/zigZag.ts";
 import { decodeUint32sLE } from "../decoding/decodingUtils.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 import type BitVector from "../vector/flat/bitVector.ts";
@@ -358,14 +358,35 @@ function presenceCoding(logical: Logical02): PresenceCoding {
 }
 
 /**
- * Decodes the payload of a 32-bit integer stream, an `Int32` one or a string column's leading stream.
- * Only logical None is supported so far.
+ * Decodes the payload of a 32-bit integer stream, an `Int32` one or a string column's leading stream, to its values
+ * as unsigned words.
+ * {@link storesDifferences02} says whether a signed column reads them as they are or zigzag-decodes them.
+ * BitPacked and Delta2 are not supported yet.
  */
 export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
-    if (header.logical !== Logical02.None) {
-        throw new Error(`Decoding a ${Logical02[header.logical]} stream is not supported yet`);
+    switch (header.logical) {
+        case Logical02.None:
+            return decodeWords(header.physical, header.numValues, payload);
+        case Logical02.Delta:
+            return sumDifferences(decodeWords(header.physical, header.numValues, payload));
+        case Logical02.Rle:
+            return decodeRuns(payload, header.numValues);
+        case Logical02.DeltaRle:
+            return sumDifferences(decodeRuns(payload, header.numValues));
+        default:
+            throw new Error(`Decoding a ${Logical02[header.logical]} stream is not supported yet`);
     }
-    const { physical, numValues } = header;
+}
+
+/**
+ * Whether a stream stores zigzag-encoded differences, which decode to the values themselves whatever the column's type.
+ * The words of any other stream are the values, zigzag-encoded for a signed column.
+ */
+export function storesDifferences02(logical: Logical02): boolean {
+    return logical === Logical02.Delta || logical === Logical02.DeltaRle;
+}
+
+function decodeWords(physical: Physical02, numValues: number, payload: Uint8Array): Uint32Array {
     if (physical === Physical02.FastPfor128) {
         return decodeFastPfor128(payload, numValues, payload.length, new IntWrapper(0));
     }
@@ -386,6 +407,48 @@ export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
         );
     }
     return decodeUint32sLE(payload, new IntWrapper(0), numValues);
+}
+
+/**
+ * Expands the `(run_length, value)` varint pairs of a v2 RLE payload to `numValues` words.
+ * The runs are summed before anything is allocated, since a tile can claim any count.
+ * See https://maplibre.org/maplibre-tile-spec/encodings/#rle.
+ */
+function decodeRuns(payload: Uint8Array, numValues: number): Uint32Array {
+    const offset = new IntWrapper(0);
+    let total = 0;
+    while (offset.get() < payload.length) {
+        total += readVarint02(payload, offset, "RLE run length");
+        if (offset.get() >= payload.length) {
+            throw new Error("A v2 RLE payload ends after a run length, without its value");
+        }
+        readVarint02(payload, offset, "RLE value");
+        if (total > numValues) {
+            throw new Error(`A run of a v2 RLE payload ends past the end of its stream of ${numValues} values`);
+        }
+    }
+    if (total !== numValues) {
+        throw new Error(`The runs of a v2 RLE payload add up to ${total} values, not the ${numValues} of its stream`);
+    }
+    const values = new Uint32Array(numValues);
+    offset.set(0);
+    let pos = 0;
+    while (pos < numValues) {
+        const end = pos + readVarint02(payload, offset, "RLE run length");
+        values.fill(readVarint02(payload, offset, "RLE value"), pos, end);
+        pos = end;
+    }
+    return values;
+}
+
+/** Turns zigzag-encoded differences into the values they add up to, in place and wrapping at 32 bits. */
+function sumDifferences(words: Uint32Array): Uint32Array {
+    let value = 0;
+    for (let i = 0; i < words.length; i++) {
+        value = (value + decodeZigZagInt32Value(words[i])) | 0;
+        words[i] = value;
+    }
+    return words;
 }
 
 /**
