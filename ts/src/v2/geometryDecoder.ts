@@ -3,20 +3,22 @@ import type { TopologyVector } from "../vector/geometry/topologyVector.ts";
 import { GeoLayout02, isPlainLayout, LAYOUT_LEVELS } from "./geometryLayout.ts";
 import { GEOMETRY_TYPE_MESH, type LayerHeader02 } from "./layerDecoder.ts";
 import { decodePredicted02, readPredictedHeader02 } from "./predictedDecoder.ts";
-import { decodeStream02, decodeU32Stream02, Logical02, StreamFamily02 } from "./streamDecoder.ts";
+import { decodeStream02, decodeU32Stream02, Logical02, StreamFamily02, type ZAxis02 } from "./streamDecoder.ts";
 import { decodeTopology02, type Lengths02, maxTopologyItems02, pointFeatures02, vertexRuns02 } from "./topology.ts";
 
 /** The geometry of a v2 layer, with the dense offset levels its layout stores. */
 export interface Geometry02 extends TopologyVector {
     /** A `GeometryType02` per feature, filled in for a uniform layer too. */
     types: Uint8Array;
-    /** Interleaved `(x, y)` pairs; a polygon ring's closing vertex is not stored. */
+    /** Interleaved `(x, y)` pairs, or `(x, y, z)` triples with a {@link zAxis}; a polygon ring's closing vertex is not stored. */
     vertices: Int32Array;
+    /** The grid and base of `z`, or `null` for a layer of `(x, y)` pairs. */
+    zAxis: ZAxis02 | null;
 }
 
 /**
  * Reads the geometry section of a v2 layer at `offset` and moves `offset` past it.
- * Only layouts without vertex dictionary or tessellation, with `(x, y)` vertices, are supported so far.
+ * Only layouts without vertex dictionary or tessellation are supported so far.
  */
 export function decodeGeometry02(data: Uint8Array, offset: IntWrapper, header: LayerHeader02): Geometry02 {
     const { featureCount, geometryLayout, uniformGeometryType } = header;
@@ -35,9 +37,6 @@ export function decodeGeometry02(data: Uint8Array, offset: IntWrapper, header: L
         throw new Error(
             `The vertex stream of the ${GeoLayout02[geometryLayout]} layout must be Predicted, not ${Logical02[vertexHeader.logical]}`,
         );
-    }
-    if (vertexHeader.zAxis !== null) {
-        throw new Error("Predicted (x, y, z) vertices are not supported yet");
     }
     const vertexCount = vertexHeader.numValues;
     if (geometryLayout === GeoLayout02.Points && vertexCount !== featureCount) {
@@ -62,8 +61,9 @@ export function decodeGeometry02(data: Uint8Array, offset: IntWrapper, header: L
         vertexRuns02(types, topology),
         runAligned ? pointFeatures02(types, topology) : [],
         vertexCount,
+        vertexHeader.zAxis === null ? 2 : 3,
     );
-    return { types, ...topology, vertices };
+    return { types, ...topology, vertices, zAxis: vertexHeader.zAxis };
 }
 
 /** Reads the types stream a layer without a uniform geometry type leads its geometry section with. */

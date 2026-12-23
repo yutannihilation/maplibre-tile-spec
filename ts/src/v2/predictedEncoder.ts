@@ -46,7 +46,7 @@ export function encodePredicted02(
     for (let i = 0; i < vertexCount; i++) {
         const c = classes[i];
         for (let axis = 0; axis < 2; axis++) {
-            const guess = guessComponent(vertices, i, guesses[i], runStart, axis);
+            const guess = guessComponent(vertices, i, guesses[i], runStart, axis, 2);
             residuals[2 * i + axis] = encodeZigZagInt32Value((vertices[2 * i + axis] - guess) | 0);
         }
         xs[c].push(residuals[2 * i]);

@@ -118,6 +118,12 @@ exports[`v2 malformed tiles > rejects predicted_physical_nonzero.mlt 1`] = `[Err
 
 exports[`v2 malformed tiles > rejects predicted_run_alignment_padding_set.mlt 1`] = `[Error: A Rice padding bit is set]`;
 
+exports[`v2 malformed tiles > rejects predicted_z_escape_width_above_32.mlt 1`] = `[Error: A Rice escape is 33 bits wide, more than 32]`;
+
+exports[`v2 malformed tiles > rejects predicted_z_param_reserved_bits.mlt 1`] = `[Error: The z parameter byte 0x30 of the LineSecond class sets the reserved bits 7-5]`;
+
+exports[`v2 malformed tiles > rejects predicted_z_zero_flag_with_k.mlt 1`] = `[Error: The z parameter byte 0x11 of the LineSecond class sets the zero flag with a k of 1]`;
+
 exports[`v2 malformed tiles > rejects presence_nibble_above_shared_range.mlt 1`] = `[Error: The v2 type byte 0xb6 of column 0 has reserved presence nibble 11]`;
 
 exports[`v2 malformed tiles > rejects presence_nibble_reserved.mlt 1`] = `[Error: The v2 type byte 0x36 of column 0 has reserved presence nibble 3]`;

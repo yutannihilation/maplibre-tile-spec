@@ -31,6 +31,9 @@ export function encodeGeometry02(
     if (!isPlainLayout(geometryLayout)) {
         throw new Error("Only v2 layouts without vertex dictionary or tessellation are supported so far");
     }
+    if (geometry.zAxis) {
+        throw new Error("Encoding (x, y, z) vertices is not supported yet");
+    }
     const { types } = geometry;
     if (types.length !== featureCount) {
         throw new Error(`${featureCount} features need ${featureCount} types, not ${types.length}`);

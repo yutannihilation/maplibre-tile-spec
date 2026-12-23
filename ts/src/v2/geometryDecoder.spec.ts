@@ -45,20 +45,6 @@ describe("decodeGeometry02", () => {
         );
     });
 
-    it("rejects (x, y, z) vertices as not supported yet", () => {
-        const data = encodeStream02(
-            {
-                header: { logical: Logical02.Predicted, numValues: 1, zAxis: { zStep: 0, ground: false } },
-                payload: UNREAD_PAYLOAD,
-            },
-            StreamFamily02.Vertex,
-            1,
-        );
-        expect(() => decodeGeometry02(data, new IntWrapper(0), POINTS_HEADER)).toThrow(
-            "Predicted (x, y, z) vertices are not supported yet",
-        );
-    });
-
     it("rejects vertex copies as not supported yet, before a vertex count only copies can hold", () => {
         const header = { ...POINTS_HEADER, featureCount: 128 };
         const copiesBit = 0x08;

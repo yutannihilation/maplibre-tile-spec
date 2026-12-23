@@ -57,39 +57,39 @@ describe("decodePredicted02", () => {
             { start: 0, length: 3, kind: RunKind02.Line },
             { start: 2, length: 2, kind: RunKind02.Line },
         ];
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 4)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 4, 2)).toThrow(
             "A run at vertex 2 starts before the run ahead of it ends at 3",
         );
     });
 
     it("rejects a run past the last vertex", () => {
         const runs = [{ start: 1, length: 3, kind: RunKind02.Ring }];
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 3)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 3, 2)).toThrow(
             "A run of 3 vertices at vertex 1 ends past the 3 vertices",
         );
     });
 
     it("rejects a payload that ends before the parameters of a class with vertices", () => {
         const runs = [{ start: 0, length: 4, kind: RunKind02.Ring }];
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 4)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 4, 2)).toThrow(
             "The Predicted vertex payload ends before the Rice parameters of the Ring class",
         );
     });
 
     it("rejects a whole byte after the last codeword", () => {
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x54, 0x2a, 0x29, 0x00), [], [], 1)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x54, 0x2a, 0x29, 0x00), [], [], 1, 2)).toThrow(
             "A whole byte of Rice bit data follows the last codeword",
         );
     });
 
     it("rejects vertex copies as not supported yet", () => {
-        expect(() => decodePredicted02(Uint8Array.of(0x08), [], [], 0)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x08), [], [], 0, 2)).toThrow(
             "Predicted vertex copies are not supported yet",
         );
     });
 
     it("rejects line endpoint references as not supported yet", () => {
-        expect(() => decodePredicted02(Uint8Array.of(0x10), [], [], 0)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x10), [], [], 0, 2)).toThrow(
             "Predicted line endpoint references are not supported yet",
         );
     });

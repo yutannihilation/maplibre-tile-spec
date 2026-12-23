@@ -31,6 +31,10 @@ export const LINE_REFERENCES_BIT = 0x10;
 export const RUN_ALIGNED_BIT = 0x20;
 const LINE_GUESS_MASK = 0x3;
 const RESERVED_BITS = 0xc0;
+const Z_PARAMETER_MASK = 0x0f;
+/** Every z residual of the class is `0` and has no codeword. */
+const Z_ZERO_BIT = 0x10;
+const Z_RESERVED_BITS = 0xe0;
 
 export enum RunKind02 {
     Line,
@@ -126,7 +130,8 @@ export function classifyVertices02(
 }
 
 /**
- * Decodes the `vertexCount` interleaved `(x, y)` pairs of a Predicted payload over `runs`, the rings and line parts of the layer in vertex order.
+ * Decodes the `vertexCount` vertices of a Predicted payload over `runs`, the rings and line parts of the layer in vertex order.
+ * They are interleaved `(x, y)` pairs, or `(x, y, z)` triples with a `dimension` of 3.
  * `pointFeatures` holds the first vertex of every point feature in ascending order, which only run-aligned bit data reads.
  * See https://maplibre.org/maplibre-tile-spec/encodings/#predicted-vertices.
  */
@@ -135,6 +140,7 @@ export function decodePredicted02(
     runs: readonly Run02[],
     pointFeatures: ArrayLike<number>,
     vertexCount: number,
+    dimension: 2 | 3,
 ): Int32Array {
     const header = readPredictedHeader02(payload, vertexCount);
     const { classes, guesses } = classifyVertices02(runs, vertexCount, header);
@@ -145,12 +151,14 @@ export function decodePredicted02(
 
     const kx = new Uint8Array(VERTEX_CLASS_COUNT);
     const ky = new Uint8Array(VERTEX_CLASS_COUNT);
+    const kz = new Uint8Array(VERTEX_CLASS_COUNT);
+    const zIsZero = new Uint8Array(VERTEX_CLASS_COUNT);
     let pos = 1;
     for (let c = 0; c < VERTEX_CLASS_COUNT; c++) {
         if (counts[c] === 0) {
             continue;
         }
-        if (pos >= payload.length) {
+        if (pos + dimension - 1 > payload.length) {
             throw new Error(
                 `The Predicted vertex payload ends before the Rice parameters of the ${VertexClass02[c]} class`,
             );
@@ -158,11 +166,26 @@ export function decodePredicted02(
         kx[c] = payload[pos] & 0xf;
         ky[c] = payload[pos] >> 4;
         pos++;
+        if (dimension === 3) {
+            const byte = payload[pos++];
+            if ((byte & Z_RESERVED_BITS) !== 0) {
+                throw new Error(
+                    `The z parameter byte 0x${hexByte(byte)} of the ${VertexClass02[c]} class sets the reserved bits 7-5`,
+                );
+            }
+            kz[c] = byte & Z_PARAMETER_MASK;
+            zIsZero[c] = byte & Z_ZERO_BIT;
+            if (zIsZero[c] && kz[c] !== 0) {
+                throw new Error(
+                    `The z parameter byte 0x${hexByte(byte)} of the ${VertexClass02[c]} class sets the zero flag with a k of ${kz[c]}`,
+                );
+            }
+        }
     }
 
     const bits = new RiceReader(payload.subarray(pos));
     const aligned = header.runAligned ? alignedVertices02(runs, pointFeatures, vertexCount) : null;
-    const vertices = new Int32Array(2 * vertexCount);
+    const vertices = new Int32Array(dimension * vertexCount);
     let runStart = -1;
     for (let i = 0; i < vertexCount; i++) {
         if (aligned?.[i]) {
@@ -170,9 +193,15 @@ export function decodePredicted02(
         }
         const c = classes[i];
         const guess = guesses[i];
-        vertices[2 * i] = guessComponent(vertices, i, guess, runStart, 0) + decodeZigZagInt32Value(bits.read(kx[c]));
-        vertices[2 * i + 1] =
-            guessComponent(vertices, i, guess, runStart, 1) + decodeZigZagInt32Value(bits.read(ky[c]));
+        const at = dimension * i;
+        vertices[at] =
+            guessComponent(vertices, i, guess, runStart, 0, dimension) + decodeZigZagInt32Value(bits.read(kx[c]));
+        vertices[at + 1] =
+            guessComponent(vertices, i, guess, runStart, 1, dimension) + decodeZigZagInt32Value(bits.read(ky[c]));
+        if (dimension === 3) {
+            const residual = zIsZero[c] ? 0 : decodeZigZagInt32Value(bits.read(kz[c]));
+            vertices[at + 2] = guessComponent(vertices, i, guess, runStart, 2, dimension) + residual;
+        }
         if (c === VertexClass02.Start) {
             runStart = i;
         }
@@ -182,7 +211,7 @@ export function decodePredicted02(
 }
 
 /**
- * The guess for component `axis` of vertex `i` of the interleaved pairs `vertices`, wrapped to 32 bits.
+ * The guess for component `axis` of vertex `i` of `vertices`, which interleave `dimension` components, wrapped to 32 bits.
  * `runStart` is the first vertex of the latest run before `i`, or `-1` before the first run.
  */
 export function guessComponent(
@@ -191,17 +220,18 @@ export function guessComponent(
     guess: VertexGuess02,
     runStart: number,
     axis: number,
+    dimension: 2 | 3,
 ): number {
-    const previous = i > 0 ? vertices[2 * (i - 1) + axis] : 0;
+    const previous = i > 0 ? vertices[dimension * (i - 1) + axis] : 0;
     switch (guess) {
         case VertexGuess02.Previous:
             return previous;
         case VertexGuess02.RunStart:
-            return runStart < 0 ? 0 : vertices[2 * runStart + axis];
+            return runStart < 0 ? 0 : vertices[dimension * runStart + axis];
         case VertexGuess02.Corner:
-            return (vertices[2 * (i - 3) + axis] + previous - vertices[2 * (i - 2) + axis]) | 0;
+            return (vertices[dimension * (i - 3) + axis] + previous - vertices[dimension * (i - 2) + axis]) | 0;
         case VertexGuess02.ContinuedEdge:
-            return (2 * previous - vertices[2 * (i - 2) + axis]) | 0;
+            return (2 * previous - vertices[dimension * (i - 2) + axis]) | 0;
     }
 }
 
