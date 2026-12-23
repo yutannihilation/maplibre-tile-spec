@@ -85,15 +85,6 @@ describe("decodeColumns02", () => {
             );
         });
 
-        it("throw not supported yet for a front-coded blob, before checking its two lengths per string", () => {
-            const prefixAndSuffix = [EXPLICIT_COUNT_BIT | NONE_OVER_VARINT, 2, 2, 0, 1];
-            const frontCodedA = [0b0_001_01_00, 1, 0x61];
-            const data = Uint8Array.of(1, ALL_PRESENT_STRING, 1, 0x73, ...prefixAndSuffix, ...frontCodedA);
-            expect(() => decodeColumns02(data, new IntWrapper(0), 1, [])).toThrow(
-                "A FrontCoded v2 Values blob is not supported yet",
-            );
-        });
-
         it("throw not supported yet for Delta2 lengths", () => {
             const delta2Lengths = [0b0_101_10_00, 1, 0];
             const emptyBlob = [RAW_BLOB, 0];

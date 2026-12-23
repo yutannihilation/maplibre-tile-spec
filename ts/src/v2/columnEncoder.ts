@@ -94,6 +94,9 @@ export function encodeColumns02(
             offset.add(name.length);
         }
         const physical = encodings[i]?.physical ?? Physical02.VarInt;
+        if (column.type === DataType02.String && "codes" in column) {
+            throw new Error("Encoding the v2 Dict string layout is not supported yet");
+        }
         const data =
             column.type === DataType02.String
                 ? encodeStrings02(column.values, physical, presence.count, `column "${column.name}"`)
@@ -112,7 +115,7 @@ function valueCount(column: Column02): number {
         case DataType02.Bool:
             return column.values.size();
         case DataType02.String:
-            return column.values.lengths.length;
+            return "codes" in column ? column.codes.length : column.values.lengths.length;
         default:
             return column.values.length;
     }

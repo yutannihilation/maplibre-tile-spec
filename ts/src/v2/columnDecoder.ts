@@ -169,38 +169,104 @@ export function decodeName02(bytes: Uint8Array, what: string): string {
 }
 
 /**
- * Reads a string stream set and moves `offset` past it.
- * `impliedCount` is `null` where the position implies no count, so the leading stream must carry one.
- * Otherwise the lengths must number `impliedCount`.
- * Only the Plain layout over a raw Values blob is supported so far.
+ * Reads the stream set of a string column and moves `offset` past it.
+ * Its leading stream numbers one value per feature with a value, `count` in all.
+ * Only the Plain and Dict layouts are supported so far.
  */
 function decodeStrings02(
     data: Uint8Array,
     offset: IntWrapper,
-    impliedCount: number | null,
+    count: number,
     what: string,
-): { strings: Strings02; physical: Physical02 } {
-    const leading = decodeStrStream02(data, offset, impliedCount);
-    if (leading.layout !== StrLayout02.Plain) {
+): { strings: { values: Strings02 } | { codes: Uint32Array; dictionary: Strings02 }; physical: Physical02 } {
+    const leading = decodeStrStream02(data, offset, count);
+    if (leading.layout !== StrLayout02.Plain && leading.layout !== StrLayout02.Dict) {
         throw new Error(`The v2 ${StrLayout02[leading.layout]} string layout is not supported yet`);
     }
-    // Front coding stores two lengths per string, so it must be ruled out before the count is checked.
+    const plain = leading.layout === StrLayout02.Plain;
+    // A dictionary's lengths number its distinct strings, and imply as many as there are codes.
+    const lengthsStream = plain ? leading : decodeStream02(data, offset, StreamFamily02.Int32, count);
     const blob = decodeStream02(data, offset, StreamFamily02.Bytes, null);
-    if (blob.header.logical !== Logical02.None) {
-        throw new Error(`A ${Logical02[blob.header.logical]} v2 Values blob is not supported yet`);
-    }
-    const { header } = leading;
+    const frontCoded = blob.header.logical === Logical02.FrontCoded;
     // Checked before decoding, since a decoder allocates for the count the tile claims.
-    if (impliedCount !== null && header.numValues !== impliedCount) {
+    // Front coding stores two lengths per string.
+    const leadingCount = plain && frontCoded ? 2 * count : count;
+    if (leading.header.numValues !== leadingCount) {
         throw new Error(
-            `The v2 lengths stream of ${what} has an explicit count of ${header.numValues}, but its presence implies ${impliedCount}`,
+            `The v2 ${plain ? "lengths" : "codes"} stream of ${what} has an explicit count of ${leading.header.numValues}, but its presence implies ${leadingCount}`,
         );
     }
-    const lengths = decodeU32Stream02(leading);
+    const strings = frontCoded
+        ? decodeFrontCoded02(decodeU32Stream02(lengthsStream), blob.payload, what)
+        : { lengths: decodeU32Stream02(lengthsStream), bytes: blob.payload };
+    const { lengths } = strings;
     // Bytes past the last string are allowed, so they are dropped here, after being checked as UTF-8.
-    const end = checkStrings02(lengths, blob.payload, what);
-    const physical = "physical" in header ? header.physical : Physical02.None;
-    return { strings: { lengths, bytes: blob.payload.subarray(0, end) }, physical };
+    strings.bytes = strings.bytes.subarray(0, checkStrings02(lengths, strings.bytes, what));
+    // Only a leading stream with a physical field can be written back so far.
+    const physical = "physical" in leading.header ? leading.header.physical : Physical02.None;
+    if (leading.layout === StrLayout02.Plain) {
+        return { strings: { values: strings }, physical };
+    }
+    const codes = decodeU32Stream02(leading);
+    for (let i = 0; i < codes.length; i++) {
+        if (codes[i] >= lengths.length) {
+            throw new Error(`Code ${i} of ${what} names string ${codes[i]} of a dictionary of ${lengths.length}`);
+        }
+    }
+    return { strings: { codes, dictionary: strings }, physical };
+}
+
+/**
+ * Rebuilds front-coded strings: `lengths` holds a shared-prefix length per string, then a suffix length per string,
+ * and `suffixes` the suffixes back to back.
+ * See https://maplibre.org/maplibre-tile-spec/encodings/#front-coding.
+ */
+function decodeFrontCoded02(lengths: Uint32Array, suffixes: Uint8Array, what: string): Strings02 {
+    if (lengths.length % 2 !== 0) {
+        throw new Error(`The front-coded lengths of ${what} number ${lengths.length}, not two per string`);
+    }
+    const count = lengths.length / 2;
+    // The strings are measured before anything is allocated for them, since prefixes repeat bytes the blob holds once.
+    let total = 0;
+    let previous = 0;
+    let suffixEnd = 0;
+    for (let i = 0; i < count; i++) {
+        const prefix = lengths[i];
+        if (prefix > previous) {
+            throw new Error(
+                `String ${i} of ${what} shares a prefix of ${prefix} bytes with one of ${previous} before it`,
+            );
+        }
+        suffixEnd += lengths[count + i];
+        if (suffixEnd > suffixes.length) {
+            throw new Error(
+                `The suffix of string ${i} of ${what} ends at byte ${suffixEnd}, past the ${suffixes.length}-byte blob`,
+            );
+        }
+        previous = prefix + lengths[count + i];
+        total += previous;
+    }
+    if (suffixEnd !== suffixes.length) {
+        throw new Error(
+            `The suffixes of ${what} end at byte ${suffixEnd} of a ${suffixes.length}-byte blob, leaving bytes over`,
+        );
+    }
+    const bytes = new Uint8Array(total);
+    const entryLengths = new Uint32Array(count);
+    let start = 0;
+    let previousStart = 0;
+    let suffixStart = 0;
+    for (let i = 0; i < count; i++) {
+        const prefix = lengths[i];
+        const suffix = lengths[count + i];
+        bytes.copyWithin(start, previousStart, previousStart + prefix);
+        bytes.set(suffixes.subarray(suffixStart, suffixStart + suffix), start + prefix);
+        suffixStart += suffix;
+        entryLengths[i] = prefix + suffix;
+        previousStart = start;
+        start += prefix + suffix;
+    }
+    return { lengths: entryLengths, bytes };
 }
 
 /**
@@ -320,7 +386,7 @@ function decodeInt32s(stream: Stream02): Int32Array {
         : decodeZigZagInt32(words);
 }
 
-/** Reads the stream set of a string column, whose lengths number one per feature with a value. */
+/** Reads a string column, whose leading stream numbers one value per feature with a value. */
 function stringColumn(
     data: Uint8Array,
     offset: IntWrapper,
@@ -328,7 +394,6 @@ function stringColumn(
     presence: ColumnPresence02,
     count: number,
 ): { column: Column02; physical: Physical02 } {
-    const what = `column "${name}"`;
-    const { strings, physical } = decodeStrings02(data, offset, count, what);
-    return { column: { type: DataType02.String, name, presence, values: strings }, physical };
+    const { strings, physical } = decodeStrings02(data, offset, count, `column "${name}"`);
+    return { column: { type: DataType02.String, name, presence, ...strings }, physical };
 }

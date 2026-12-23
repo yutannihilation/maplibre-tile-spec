@@ -23,6 +23,7 @@ import {
     DataType02,
     type IntColumn02,
     type StringColumn02,
+    type Strings02,
 } from "./columns.ts";
 import type { GeometryEncoding02 } from "./geometryEncoder.ts";
 import { LAYOUT_LEVELS } from "./geometryLayout.ts";
@@ -34,7 +35,6 @@ import { bitsOf, readSynthetic, V2_SYNTHETICS, v2LayerBodies } from "./v2TestUti
 
 /** Tiles with a part of v2 the TypeScript decoder does not support yet. */
 const NOT_SUPPORTED_YET = new Set([
-    "bitpack_padding_bits_set",
     "empty_all_forward_dict",
     "empty_all_reverse_dict",
     "empty_all_spaced_dict",
@@ -64,8 +64,6 @@ const NOT_SUPPORTED_YET = new Set([
     "empty_poly_mid_dict",
     "empty_poly_mid_tes",
     "empty_poly_mid_tri",
-    "front_coding_on_plain_values",
-    "front_coding_prefix_splits_utf8",
     "fsst_symbol_spans_values",
     "id64",
     "id64_max",
@@ -321,7 +319,6 @@ const NOT_SUPPORTED_YET = new Set([
     "prop_u8_delta_rle_np",
     "prop_u8_rle",
     "prop_u8_rle_np",
-    "props_i32_bp_np",
     "props_i32_delta2",
     "props_i32_delta2_np",
     "props_i32_minmax_delta2_np",
@@ -338,14 +335,6 @@ const NOT_SUPPORTED_YET = new Set([
     "props_shared_dict_sp",
     "props_shared_dict_sp_lonely",
     "props_shared_dict_sp_mixed",
-    "props_str_dict",
-    "props_str_dict_bp",
-    "props_str_dict_bp_np",
-    "props_str_dict_np",
-    "props_str_dict_nulls",
-    "props_str_front_dict",
-    "props_str_front_dict_np",
-    "props_str_front_dict_nulls",
     "props_str_fsst",
     "props_str_fsst_dict",
     "props_str_fsst_dict_np",
@@ -403,6 +392,7 @@ const GROUPED_BY_WINDING_IN_GEOJSON = [
 
 /** Supported tiles that use an encoding the encoder cannot write yet, so only their decoding runs. */
 const DECODE_ONLY = new Set([
+    "bitpack_padding_bits_set",
     "bool_rle",
     "empty_line_mid_mpoly",
     "empty_mline_gap_own_around",
@@ -412,6 +402,8 @@ const DECODE_ONLY = new Set([
     "empty_mpt_mid_mpoly",
     "empty_poly_gap_own_around",
     "empty_poly_mid_mpoly",
+    "front_coding_on_plain_values",
+    "front_coding_prefix_splits_utf8",
     "id_delta_wraps",
     "id_max_delta",
     "id_max_delta_rle",
@@ -453,6 +445,7 @@ const DECODE_ONLY = new Set([
     "prop_u32_delta_rle_np",
     "prop_u32_rle",
     "prop_u32_rle_np",
+    "props_i32_bp_np",
     "props_i32_delta",
     "props_i32_delta_np",
     "props_i32_delta_rle",
@@ -461,6 +454,14 @@ const DECODE_ONLY = new Set([
     "props_i32_rle_np",
     "props_sp_max",
     "props_sp_mixed",
+    "props_str_dict",
+    "props_str_dict_bp",
+    "props_str_dict_bp_np",
+    "props_str_dict_np",
+    "props_str_dict_nulls",
+    "props_str_front_dict",
+    "props_str_front_dict_np",
+    "props_str_front_dict_nulls",
     "props_str_plain_delta_lengths",
     "props_u32_delta",
     "props_u32_delta_np",
@@ -604,12 +605,29 @@ function toStringFlatVector(
     sharedPresence: readonly BitVector[],
 ): StringFlatVector {
     const present = presentField(column.presence, sharedPresence);
-    const lengths = unpackNullable(column.values.lengths, present, 0);
+    const values = "codes" in column ? spellOut(column.codes, column.dictionary) : column.values;
+    const lengths = unpackNullable(values.lengths, present, 0);
     const offsets = new Uint32Array(featureCount + 1);
     for (let i = 0; i < featureCount; i++) {
         offsets[i + 1] = offsets[i] + lengths[i];
     }
-    return new StringFlatVector(column.name, offsets, column.values.bytes, present ?? undefined);
+    return new StringFlatVector(column.name, offsets, values.bytes, present ?? undefined);
+}
+
+/** The strings that `codes` name in `dictionary`, back to back. */
+function spellOut(codes: Uint32Array, dictionary: Strings02): Strings02 {
+    const starts = [0];
+    for (const length of dictionary.lengths) {
+        starts.push(starts[starts.length - 1] + length);
+    }
+    const lengths = codes.map((code) => dictionary.lengths[code]);
+    const bytes = new Uint8Array(lengths.reduce((sum, length) => sum + length, 0));
+    let end = 0;
+    for (const code of codes) {
+        bytes.set(dictionary.bytes.subarray(starts[code], starts[code + 1]), end);
+        end += dictionary.lengths[code];
+    }
+    return { lengths, bytes };
 }
 
 /** Expands a column to one value per feature. A feature without a value gets `0`. */

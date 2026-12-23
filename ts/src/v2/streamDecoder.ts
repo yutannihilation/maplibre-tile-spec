@@ -146,6 +146,7 @@ const EXTENSION_MASK = 0x3;
 export const XYZ_BIT = 0x1;
 export const MAX_ALP_EXPONENT = 18;
 const MAX_MORTON_BITS = 16;
+const MAX_BIT_WIDTH = 32;
 export const MIN_Z_STEP = -3;
 export const MAX_Z_STEP = 4;
 export const Z_GROUND_BIT = 0x8;
@@ -361,7 +362,7 @@ function presenceCoding(logical: Logical02): PresenceCoding {
  * Decodes the payload of a 32-bit integer stream, an `Int32` one or a string column's leading stream, to its values
  * as unsigned words.
  * {@link storesDifferences02} says whether a signed column reads them as they are or zigzag-decodes them.
- * BitPacked and Delta2 are not supported yet.
+ * Delta2 is not supported yet.
  */
 export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
     switch (header.logical) {
@@ -373,6 +374,8 @@ export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
             return decodeRuns(payload, header.numValues);
         case Logical02.DeltaRle:
             return sumDifferences(decodeRuns(payload, header.numValues));
+        case Logical02.BitPacked:
+            return unpackBits(payload, header.numValues);
         default:
             throw new Error(`Decoding a ${Logical02[header.logical]} stream is not supported yet`);
     }
@@ -437,6 +440,40 @@ function decodeRuns(payload: Uint8Array, numValues: number): Uint32Array {
         const end = pos + readVarint02(payload, offset, "RLE run length");
         values.fill(readVarint02(payload, offset, "RLE value"), pos, end);
         pos = end;
+    }
+    return values;
+}
+
+/**
+ * Reads the `numValues` words of a BitPacked payload: a width byte, then every word in that many bits, from the lowest bit of each byte up.
+ * See https://maplibre.org/maplibre-tile-spec/encodings/#bit-packing.
+ */
+function unpackBits(payload: Uint8Array, numValues: number): Uint32Array {
+    if (payload.length === 0) {
+        throw new Error("A BitPacked payload has no width byte");
+    }
+    const width = payload[0];
+    if (width < 1 || width > MAX_BIT_WIDTH) {
+        throw new Error(`A BitPacked width of ${width} bits is not 1 to ${MAX_BIT_WIDTH}`);
+    }
+    const expected = 1 + Math.ceil((numValues * width) / 8);
+    if (payload.length !== expected) {
+        throw new Error(
+            `A BitPacked payload of ${numValues} words of ${width} bits takes ${expected} bytes, not ${payload.length}`,
+        );
+    }
+    const values = new Uint32Array(numValues);
+    let bitPos = 8;
+    for (let i = 0; i < numValues; i++) {
+        let value = 0;
+        for (let got = 0; got < width; ) {
+            const shift = bitPos & 7;
+            const take = Math.min(8 - shift, width - got);
+            value += ((payload[bitPos >> 3] >>> shift) & ((1 << take) - 1)) * 2 ** got;
+            got += take;
+            bitPos += take;
+        }
+        values[i] = value;
     }
     return values;
 }
