@@ -197,20 +197,22 @@ function decodeStrings02(
             `The v2 ${plain ? "lengths" : "codes"} stream of ${what} has an explicit count of ${leading.header.numValues}, but its presence implies ${leadingCount}`,
         );
     }
-    const strings = frontCoded
-        ? decodeFrontCoded02(decodeU32Stream02(lengthsStream), blob.payload, what)
-        : { lengths: decodeU32Stream02(lengthsStream), bytes: blob.payload };
-    const { lengths } = strings;
+    const lengths = decodeU32Stream02(lengthsStream);
+    const whole = frontCoded ? decodeFrontCoded02(lengths, blob.payload, what) : { lengths, bytes: blob.payload };
     // Bytes past the last string are allowed, so they are dropped here, after being checked as UTF-8.
-    strings.bytes = strings.bytes.subarray(0, checkStrings02(lengths, strings.bytes, what));
+    const strings = {
+        lengths: whole.lengths,
+        bytes: whole.bytes.subarray(0, checkStrings02(whole.lengths, whole.bytes, what)),
+    };
     const physical = physicalOf02(leading.header);
-    if (leading.layout === StrLayout02.Plain) {
+    if (plain) {
         return { strings: { values: strings }, physical };
     }
     const codes = decodeU32Stream02(leading);
+    const size = strings.lengths.length;
     for (let i = 0; i < codes.length; i++) {
-        if (codes[i] >= lengths.length) {
-            throw new Error(`Code ${i} of ${what} names string ${codes[i]} of a dictionary of ${lengths.length}`);
+        if (codes[i] >= size) {
+            throw new Error(`Code ${i} of ${what} names string ${codes[i]} of a dictionary of ${size}`);
         }
     }
     return { strings: { codes, dictionary: strings }, physical };
