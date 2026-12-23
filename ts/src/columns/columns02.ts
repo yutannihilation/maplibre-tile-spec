@@ -22,7 +22,7 @@ const TAG_V2 = 2;
  * Decodes the v2 layers of a tile into typed arrays.
  *
  * Experimental: v2 is still changing, and a layer that uses a part of it this decoder does not read yet throws.
- * A v1 layer throws too, rather than being left out, so that a tile never looks emptier than it is.
+ * A v1 layer throws too, unless `options.layers` leaves it out, so that a tile never looks emptier than it is.
  * The arrays returned are the caller's own: none is a view into `data`.
  */
 export function decodeTileColumns02(data: Uint8Array, options: DecodeTileColumnsOptions = {}): MltColumnTile {
@@ -36,7 +36,12 @@ export function decodeTileColumns02(data: Uint8Array, options: DecodeTileColumns
         }
         const tag = readVarint02(data, offset, "block tag");
         if (tag === TAG_V1) {
-            throw new Error("The tile holds a v1 layer, and decodeTileColumns02 reads v2 layers only");
+            // A v1 layer starts with its name, which is enough to tell whether the caller asked for it.
+            const nameLength = readVarint02(data, offset, "v1 layer name length");
+            const name = decodeString(data, offset.get(), Math.min(offset.get() + nameLength, blockEnd));
+            if (options.layers === undefined || options.layers.includes(name)) {
+                throw new Error(`Layer "${name}" is a v1 layer, and decodeTileColumns02 reads v2 layers only`);
+            }
         }
         if (tag === TAG_V2) {
             const body = data.subarray(offset.get(), blockEnd);
