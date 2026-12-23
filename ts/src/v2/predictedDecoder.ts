@@ -503,15 +503,15 @@ export function guessComponent(
 
 /**
  * Reads the header byte of a Predicted payload and rejects a vertex count the payload is too short for, before anything is allocated for it.
- * Without shared vertices, every vertex takes at least one bit per axis. With them, a few bytes can hold any number of vertices.
+ * A vertex takes at least one bit per axis, or one bit as a line endpoint reference. With copies, a few bytes can hold any number of vertices.
  */
 export function readPredictedHeader02(payload: Uint8Array, vertexCount: number): PredictedHeader02 {
     if (payload.length === 0) {
         throw new Error("A Predicted vertex payload has no header byte");
     }
     const header = decodePredictedHeader02(payload[0]);
-    const maxVertices = 4 * Math.max(payload.length - 1, 0);
-    if (!header.copies && !header.lineReferences && vertexCount > maxVertices) {
+    const maxVertices = (header.lineReferences ? 8 : 4) * Math.max(payload.length - 1, 0);
+    if (!header.copies && vertexCount > maxVertices) {
         throw new Error(`A Predicted payload of ${payload.length} bytes cannot hold ${vertexCount} vertices`);
     }
     return header;
