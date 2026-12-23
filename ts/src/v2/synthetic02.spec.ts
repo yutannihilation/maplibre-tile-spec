@@ -22,6 +22,7 @@ import {
     type ColumnPresence02,
     DataType02,
     type IntColumn02,
+    presentBits02,
     type StringColumn02,
     type Strings02,
 } from "./columns.ts";
@@ -593,18 +594,13 @@ function toFeatureTable({ header, sharedPresence, geometry, columns }: Layer02):
     return new FeatureTable(header.name, vector, ids, properties, header.extent);
 }
 
-/** Which features have a value, or `null` when every feature has one. */
-function presentField(presence: ColumnPresence02, sharedPresence: readonly BitVector[]): BitVector | null {
-    return presence.kind === "all" ? null : presence.kind === "inline" ? presence.bits : sharedPresence[presence.index];
-}
-
 /** Expands a string column to one string per feature. A feature without a value gets an empty one, hidden by its presence bit. */
 function toStringFlatVector(
     column: StringColumn02,
     featureCount: number,
     sharedPresence: readonly BitVector[],
 ): StringFlatVector {
-    const present = presentField(column.presence, sharedPresence);
+    const present = presentBits02(column.presence, sharedPresence);
     const values = "codes" in column ? spellOut(column.codes, column.dictionary) : column.values;
     const lengths = unpackNullable(values.lengths, present, 0);
     const offsets = new Uint32Array(featureCount + 1);
@@ -636,7 +632,7 @@ function toFlatVector(
     featureCount: number,
     sharedPresence: readonly BitVector[],
 ): Int32FlatVector {
-    const present = presentField(column.presence, sharedPresence);
+    const present = presentBits02(column.presence, sharedPresence);
     const signed = column.type === DataType02.Int8 || column.type === DataType02.Int32;
     const values = signed ? Int32Array.from(column.values) : Uint32Array.from(column.values);
     return new Int32FlatVector(column.name, unpackNullable(values, present, 0), present ?? featureCount);
@@ -648,7 +644,7 @@ function toBooleanFlatVector(
     featureCount: number,
     sharedPresence: readonly BitVector[],
 ): BooleanFlatVector {
-    const present = presentField(column.presence, sharedPresence);
+    const present = presentBits02(column.presence, sharedPresence);
     const bits = unpackNullableBoolean(column.values.getBuffer(), column.values.size(), present);
     return new BooleanFlatVector(column.name, new BitVector(bits, featureCount), present ?? featureCount);
 }

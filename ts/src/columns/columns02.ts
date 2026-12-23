@@ -1,7 +1,7 @@
 import { readVarint02 } from "../codecs/varint.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 import { unpackNullable } from "../decoding/unpackNullableUtils.ts";
-import { type Column02, type ColumnPresence02, DataType02, type Strings02 } from "../v2/columns.ts";
+import { type Column02, DataType02, presentBits02, type Strings02 } from "../v2/columns.ts";
 import type { Geometry02 } from "../v2/geometryDecoder.ts";
 import { decodeLayer02, decodeLayerHeader02, type Layer02 } from "../v2/layerDecoder.ts";
 import type BitVector from "../vector/flat/bitVector.ts";
@@ -56,7 +56,7 @@ function layerColumns(layer: Layer02, options: DecodeTileColumnsOptions): MltCol
     const properties: MltNamedColumn[] = [];
     let ids: MltColumn<Float64Array> | undefined;
     for (const column of layer.columns) {
-        const bits = presentBits(column.presence, layer.sharedPresence);
+        const bits = presentBits02(column.presence, layer.sharedPresence);
         const present = bits === null ? undefined : presentBytes(bits, featureCount);
         if (column.type === DataType02.Id) {
             ids = { values: Float64Array.from(unpackNullable(column.values, bits, 0)), present };
@@ -117,17 +117,6 @@ function propertyColumn(
             const values = Array.from(column.codes, (code) => dictionary[code]);
             return { name, type: "string", values: perFeature(values, bits, featureCount), present };
         }
-    }
-}
-
-function presentBits(presence: ColumnPresence02, sharedPresence: readonly BitVector[]): BitVector | null {
-    switch (presence.kind) {
-        case "all":
-            return null;
-        case "inline":
-            return presence.bits;
-        case "shared":
-            return sharedPresence[presence.index];
     }
 }
 

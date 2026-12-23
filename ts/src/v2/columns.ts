@@ -30,6 +30,18 @@ export type ColumnPresence02 =
     /** Nibbles 4 to 10: the layer's shared presence field at `index`. */
     | { kind: "shared"; index: number };
 
+/** Which features have a value, or `null` when every feature has one. */
+export function presentBits02(presence: ColumnPresence02, sharedPresence: readonly BitVector[]): BitVector | null {
+    switch (presence.kind) {
+        case "all":
+            return null;
+        case "inline":
+            return presence.bits;
+        case "shared":
+            return sharedPresence[presence.index];
+    }
+}
+
 /** The data types stored as one integer stream: one byte per value for 8-bit types, 32-bit words for the others. */
 export type IntDataType02 = DataType02.Id | DataType02.Int8 | DataType02.UInt8 | DataType02.Int32 | DataType02.UInt32;
 
