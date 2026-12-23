@@ -11,7 +11,6 @@ import {
     type PredictedHeader02,
     RUN_ALIGNED_BIT,
     type Run02,
-    rejectUnsupported,
     VERTEX_CLASS_COUNT,
     VertexClass02,
 } from "./predictedDecoder.ts";
@@ -74,4 +73,13 @@ export function encodePredicted02(
         bits.write(residuals[2 * i + 1], ky[classes[i]]);
     }
     return concatenateBuffers(Uint8Array.from(out), bits.finish());
+}
+
+function rejectUnsupported(header: PredictedHeader02): void {
+    if (header.copies) {
+        throw new Error("Predicted vertex copies are not supported yet");
+    }
+    if (header.lineReferences) {
+        throw new Error("Predicted line endpoint references are not supported yet");
+    }
 }

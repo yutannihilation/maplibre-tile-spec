@@ -1,5 +1,7 @@
 import { RiceReader } from "../codecs/rice.ts";
+import { readVarint02 } from "../codecs/varint.ts";
 import { decodeZigZagInt32Value } from "../codecs/zigZag.ts";
+import IntWrapper from "../decoding/intWrapper.ts";
 
 /** The guess for the first vertex of a run, bit 0 of the header byte. */
 export enum StartGuess02 {
@@ -144,18 +146,37 @@ export function decodePredicted02(
 ): Int32Array {
     const header = readPredictedHeader02(payload, vertexCount);
     const { classes, guesses } = classifyVertices02(runs, vertexCount, header);
-    const counts = new Array<number>(VERTEX_CLASS_COUNT).fill(0);
+    // The residuals each class still holds: its vertices, less the shared ones.
+    const residualsLeft = new Array<number>(VERTEX_CLASS_COUNT).fill(0);
     for (const c of classes) {
-        counts[c]++;
+        residualsLeft[c]++;
     }
+
+    const shares = header.copies || header.lineReferences;
+    const offset = new IntWrapper(1);
+    if (shares) {
+        for (let c = 0; c < VERTEX_CLASS_COUNT; c++) {
+            if (residualsLeft[c] === 0) {
+                continue;
+            }
+            const shared = readVarint02(payload, offset, "shared vertex count");
+            if (shared > residualsLeft[c]) {
+                throw new Error(
+                    `The ${VertexClass02[c]} class shares ${shared} vertices, more than the ${residualsLeft[c]} it has`,
+                );
+            }
+            residualsLeft[c] -= shared;
+        }
+    }
+    const opsLength = header.copies && header.lineReferences ? readVarint02(payload, offset, "copy ops length") : null;
 
     const kx = new Uint8Array(VERTEX_CLASS_COUNT);
     const ky = new Uint8Array(VERTEX_CLASS_COUNT);
     const kz = new Uint8Array(VERTEX_CLASS_COUNT);
     const zIsZero = new Uint8Array(VERTEX_CLASS_COUNT);
-    let pos = 1;
+    let pos = offset.get();
     for (let c = 0; c < VERTEX_CLASS_COUNT; c++) {
-        if (counts[c] === 0) {
+        if (residualsLeft[c] === 0) {
             continue;
         }
         if (pos + dimension - 1 > payload.length) {
@@ -183,31 +204,267 @@ export function decodePredicted02(
         }
     }
 
-    const bits = new RiceReader(payload.subarray(pos));
+    // Without shared vertices the bit data runs to the end; with them, the copy ops and the reference bits follow it.
+    let bitDataEnd = payload.length;
+    if (shares) {
+        offset.set(pos);
+        const byteLength = readVarint02(payload, offset, "bit data length");
+        pos = offset.get();
+        bitDataEnd = pos + byteLength;
+        if (bitDataEnd > payload.length) {
+            throw new Error(`The ${byteLength} bytes of Predicted bit data run past the payload`);
+        }
+    }
+    const bits = new RiceReader(payload.subarray(pos, bitDataEnd));
+    let opsEnd = header.copies ? payload.length : bitDataEnd;
+    if (opsLength !== null) {
+        opsEnd = bitDataEnd + opsLength;
+        if (opsEnd > payload.length) {
+            throw new Error(`The ${opsLength} bytes of copy ops run past the Predicted payload`);
+        }
+    }
+    const copier = header.copies ? new Copier02(payload.subarray(bitDataEnd, opsEnd), runs, vertexCount) : null;
+    const references = header.lineReferences ? new LineReferences02(payload.subarray(opsEnd)) : null;
+
     const aligned = header.runAligned ? alignedVertices02(runs, pointFeatures, vertexCount) : null;
     const vertices = new Int32Array(dimension * vertexCount);
     let runStart = -1;
+    // The run that holds vertex `i` or comes next, skipping empty ones.
+    let r = nextRun(runs, 0);
     for (let i = 0; i < vertexCount; i++) {
         if (aligned?.[i]) {
             bits.align();
         }
+        const run = r < runs.length && runs[r].start <= i ? runs[r] : null;
+        const last = run !== null && i === run.start + run.length - 1;
         const c = classes[i];
-        const guess = guesses[i];
         const at = dimension * i;
-        vertices[at] =
-            guessComponent(vertices, i, guess, runStart, 0, dimension) + decodeZigZagInt32Value(bits.read(kx[c]));
-        vertices[at + 1] =
-            guessComponent(vertices, i, guess, runStart, 1, dimension) + decodeZigZagInt32Value(bits.read(ky[c]));
-        if (dimension === 3) {
-            const residual = zIsZero[c] ? 0 : decodeZigZagInt32Value(bits.read(kz[c]));
-            vertices[at + 2] = guessComponent(vertices, i, guess, runStart, 2, dimension) + residual;
+
+        let source = copier === null ? -1 : copier.sourceOf(i);
+        if (source < 0 && references?.hasSlots() && run?.kind === RunKind02.Line && (i === run.start || last)) {
+            source = references.read();
+        }
+        if (source >= 0) {
+            for (let axis = 0; axis < dimension; axis++) {
+                vertices[at + axis] = vertices[dimension * source + axis];
+            }
+        } else {
+            if (residualsLeft[c] === 0) {
+                throw new Error(
+                    `The ${VertexClass02[c]} class reads more residuals than its shared vertex count leaves`,
+                );
+            }
+            residualsLeft[c]--;
+            const guess = guesses[i];
+            vertices[at] =
+                guessComponent(vertices, i, guess, runStart, 0, dimension) + decodeZigZagInt32Value(bits.read(kx[c]));
+            vertices[at + 1] =
+                guessComponent(vertices, i, guess, runStart, 1, dimension) + decodeZigZagInt32Value(bits.read(ky[c]));
+            if (dimension === 3) {
+                const residual = zIsZero[c] ? 0 : decodeZigZagInt32Value(bits.read(kz[c]));
+                vertices[at + 2] = guessComponent(vertices, i, guess, runStart, 2, dimension) + residual;
+            }
         }
         if (c === VertexClass02.Start) {
             runStart = i;
         }
+        if (last) {
+            if (run.kind === RunKind02.Line) {
+                references?.addPart(run.start, run.length);
+            }
+            r = nextRun(runs, r + 1);
+        }
     }
     bits.finish();
+    references?.finish();
+    const unread = residualsLeft.findIndex((left) => left > 0);
+    if (unread >= 0) {
+        throw new Error(
+            `The ${VertexClass02[unread]} class leaves ${residualsLeft[unread]} residuals unread, so its shared vertex count is too low`,
+        );
+    }
     return vertices;
+}
+
+/** The first run from `from` on that holds a vertex, or `runs.length`. */
+function nextRun(runs: readonly Run02[], from: number): number {
+    let r = from;
+    while (r < runs.length && runs[r].length === 0) {
+        r++;
+    }
+    return r;
+}
+
+/**
+ * Replays the copy ops of a Predicted payload while the vertices are decoded in order.
+ * See https://maplibre.org/maplibre-tile-spec/encodings/#vertex-copies.
+ */
+class Copier02 {
+    private readonly offset = new IntWrapper(0);
+    /** The start and end of every ring that holds a vertex, in order. */
+    private readonly rings: number[] = [];
+    /** The first vertex of the op not started yet, or `Infinity` when none is left. */
+    private next = Number.POSITIVE_INFINITY;
+    private nextDistance = 0;
+    private nextBackward = false;
+    private nextLength = 0;
+    /** The vertices the op in progress has yet to write. */
+    private remaining = 0;
+    private source = 0;
+    private backward = false;
+    /** The ring the source walks, with wrap-around, or `-1` when it is in none. */
+    private ringStart = -1;
+    private ringEnd = -1;
+
+    constructor(
+        private readonly ops: Uint8Array,
+        runs: readonly Run02[],
+        private readonly vertexCount: number,
+    ) {
+        for (const { start, length, kind } of runs) {
+            if (kind === RunKind02.Ring && length > 0) {
+                this.rings.push(start, start + length);
+            }
+        }
+        this.readOp(0);
+    }
+
+    /** The vertex that vertex `i` copies, or `-1` when no op writes it. */
+    sourceOf(i: number): number {
+        if (this.remaining === 0) {
+            if (i !== this.next) {
+                return -1;
+            }
+            this.start(i);
+        }
+        const source = this.source;
+        if (source < 0 || source >= i) {
+            throw new Error(`A copy writes vertex ${i} from vertex ${source}, which is not decoded before it`);
+        }
+        this.remaining--;
+        if (this.remaining > 0) {
+            if (this.ringStart < 0) {
+                this.source += this.backward ? -1 : 1;
+            } else if (this.backward) {
+                this.source = source === this.ringStart ? this.ringEnd - 1 : source - 1;
+            } else {
+                this.source = source + 1 === this.ringEnd ? this.ringStart : source + 1;
+            }
+        }
+        return source;
+    }
+
+    private start(i: number): void {
+        this.source = i - this.nextDistance;
+        this.backward = this.nextBackward;
+        this.remaining = this.nextLength;
+        this.ringStart = -1;
+        for (let at = 0; at < this.rings.length && this.rings[at] <= this.source; at += 2) {
+            if (this.source < this.rings[at + 1]) {
+                this.ringStart = this.rings[at];
+                this.ringEnd = this.rings[at + 1];
+            }
+        }
+        this.readOp(i + this.nextLength);
+    }
+
+    /** Reads the op after the one that ends before vertex `end`. */
+    private readOp(end: number): void {
+        if (this.offset.get() >= this.ops.length) {
+            this.next = Number.POSITIVE_INFINITY;
+            return;
+        }
+        const destination = end + readVarint02(this.ops, this.offset, "copy gap");
+        const source = readVarint02(this.ops, this.offset, "copy source");
+        const length = readVarint02(this.ops, this.offset, "copy length") + 1;
+        if (destination + length > this.vertexCount) {
+            throw new Error(
+                `A copy of ${length} vertices to vertex ${destination} ends past the ${this.vertexCount} vertices`,
+            );
+        }
+        const distance = Math.floor(source / 2);
+        const backward = source % 2 === 1;
+        if (distance === 0 || distance > destination) {
+            throw new Error(`A copy to vertex ${destination} has its source ${distance} vertices before it`);
+        }
+        if (length === 1 && backward) {
+            throw new Error(`The copy of one vertex to vertex ${destination} steps backwards`);
+        }
+        this.next = destination;
+        this.nextDistance = distance;
+        this.nextBackward = backward;
+        this.nextLength = length;
+    }
+}
+
+/**
+ * Reads the line endpoint references of a Predicted payload while the vertices are decoded in order.
+ * See https://maplibre.org/maplibre-tile-spec/encodings/#line-endpoint-references.
+ */
+class LineReferences02 {
+    private bitPos = 0;
+    /** The first slot and the first vertex of every line part decoded so far, in pairs. */
+    private readonly parts: number[] = [];
+    private slots = 0;
+
+    constructor(private readonly data: Uint8Array) {}
+
+    /** Whether an earlier line part holds a vertex an endpoint can refer to. */
+    hasSlots(): boolean {
+        return this.slots > 0;
+    }
+
+    /** The vertex a line part endpoint refers to, or `-1` when its flag is `0`. */
+    read(): number {
+        if (this.take(1) === 0) {
+            return -1;
+        }
+        const slot = this.take(this.slots <= 1 ? 0 : 32 - Math.clz32(this.slots - 1));
+        if (slot >= this.slots) {
+            throw new Error(`A line endpoint reference names slot ${slot} of ${this.slots}`);
+        }
+        let low = 0;
+        let high = this.parts.length / 2 - 1;
+        while (low < high) {
+            const middle = (low + high + 1) >> 1;
+            if (this.parts[2 * middle] <= slot) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        return this.parts[2 * low + 1] + slot - this.parts[2 * low];
+    }
+
+    /** Takes the `length` vertices of the line part at vertex `start` into the slots. */
+    addPart(start: number, length: number): void {
+        this.parts.push(this.slots, start);
+        this.slots += length;
+    }
+
+    /** Checks that only zero padding follows the last bit read. */
+    finish(): void {
+        if (Math.ceil(this.bitPos / 8) !== this.data.length) {
+            throw new Error("A whole byte of line endpoint reference bits follows the last reference");
+        }
+        if ((this.bitPos & 7) !== 0 && (this.data[this.bitPos >> 3] & (0xff >> (this.bitPos & 7))) !== 0) {
+            throw new Error("A padding bit of the line endpoint reference bits is set");
+        }
+    }
+
+    /** Reads `count` bits, most significant first. */
+    private take(count: number): number {
+        let value = 0;
+        for (let n = 0; n < count; n++) {
+            const byte = this.bitPos >> 3;
+            if (byte >= this.data.length) {
+                throw new Error("The line endpoint reference bits end inside a reference");
+            }
+            value = value * 2 + ((this.data[byte] >> (7 - (this.bitPos & 7))) & 1);
+            this.bitPos++;
+        }
+        return value;
+    }
 }
 
 /**
@@ -237,28 +494,18 @@ export function guessComponent(
 
 /**
  * Reads the header byte of a Predicted payload and rejects a vertex count the payload is too short for, before anything is allocated for it.
- * Without shared vertices, every vertex takes at least one bit per axis.
+ * Without shared vertices, every vertex takes at least one bit per axis. With them, a few bytes can hold any number of vertices.
  */
 export function readPredictedHeader02(payload: Uint8Array, vertexCount: number): PredictedHeader02 {
     if (payload.length === 0) {
         throw new Error("A Predicted vertex payload has no header byte");
     }
     const header = decodePredictedHeader02(payload[0]);
-    rejectUnsupported(header);
     const maxVertices = 4 * Math.max(payload.length - 1, 0);
-    if (vertexCount > maxVertices) {
+    if (!header.copies && !header.lineReferences && vertexCount > maxVertices) {
         throw new Error(`A Predicted payload of ${payload.length} bytes cannot hold ${vertexCount} vertices`);
     }
     return header;
-}
-
-export function rejectUnsupported(header: PredictedHeader02): void {
-    if (header.copies) {
-        throw new Error("Predicted vertex copies are not supported yet");
-    }
-    if (header.lineReferences) {
-        throw new Error("Predicted line endpoint references are not supported yet");
-    }
 }
 
 /**

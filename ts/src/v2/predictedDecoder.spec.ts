@@ -81,16 +81,4 @@ describe("decodePredicted02", () => {
             "A whole byte of Rice bit data follows the last codeword",
         );
     });
-
-    it("rejects vertex copies as not supported yet", () => {
-        expect(() => decodePredicted02(Uint8Array.of(0x08), [], [], 0, 2)).toThrow(
-            "Predicted vertex copies are not supported yet",
-        );
-    });
-
-    it("rejects line endpoint references as not supported yet", () => {
-        expect(() => decodePredicted02(Uint8Array.of(0x10), [], [], 0, 2)).toThrow(
-            "Predicted line endpoint references are not supported yet",
-        );
-    });
 });

@@ -26,9 +26,27 @@ exports[`v2 malformed tiles > rejects explicit_count_above_implied.mlt 1`] = `[E
 
 exports[`v2 malformed tiles > rejects extension_bits_on_plain_stream.mlt 1`] = `[Error: Encoding byte 0x09 has extension bits 0b01, which the Int32 family does not assign]`;
 
+exports[`v2 malformed tiles > rejects fastpfor_block_byte_count_overflow.mlt 1`] = `[Error: FastPFOR (v2): payload ends inside a page]`;
+
 exports[`v2 malformed tiles > rejects fastpfor_block_values_not_multiple.mlt 1`] = `[Error: FastPFOR (v2): 5 values in blocks, expected 0]`;
 
+exports[`v2 malformed tiles > rejects fastpfor_block_width_above_32.mlt 1`] = `[Error: FastPFOR (v2): block width 33 is above 32]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_exception_array_short.mlt 1`] = `[Error: FastPFOR (v2): the blocks read more metadata bytes than the metadata size]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_exception_array_too_long.mlt 1`] = `[Error: FastPFOR (v2): exception array of 65537 values is larger than a page]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_exception_position_outside_block.mlt 1`] = `[Error: FastPFOR (v2): exception position 128 is outside the block]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_max_width_not_above_width.mlt 1`] = `[Error: FastPFOR (v2): block max width 2 with width 2]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_meta_offset_past_payload.mlt 1`] = `[Error: FastPFOR (v2): payload ends inside a page]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_more_values_than_1024_per_word.mlt 1`] = `[Error: FastPFOR (v2): 1152 values cannot come from 1 words]`;
+
 exports[`v2 malformed tiles > rejects fastpfor_payload_not_word_aligned.mlt 1`] = `[Error: FastPFOR (v2): payload of 9 bytes is not whole words]`;
+
+exports[`v2 malformed tiles > rejects fastpfor_payload_truncated.mlt 1`] = `[Error: FastPFOR (v2): the packed blocks end before meta_offset]`;
 
 exports[`v2 malformed tiles > rejects fastpfor_value_count_mismatch.mlt 1`] = `[Error: FastPFOR (v2): decoded 3 values, expected 4]`;
 
@@ -98,6 +116,26 @@ exports[`v2 malformed tiles > rejects predicted_bit_data_missing.mlt 1`] = `[Err
 
 exports[`v2 malformed tiles > rejects predicted_bit_data_trailing_byte.mlt 1`] = `[Error: A whole byte of Rice bit data follows the last codeword]`;
 
+exports[`v2 malformed tiles > rejects predicted_byte_len_not_minimal.mlt 1`] = `[Error: A whole byte of Rice bit data follows the last codeword]`;
+
+exports[`v2 malformed tiles > rejects predicted_byte_len_past_payload.mlt 1`] = `[Error: The 127 bytes of Predicted bit data run past the payload]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_backward_past_vertex_0.mlt 1`] = `[Error: A copy writes vertex 16 from vertex -1, which is not decoded before it]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_dist_past_start.mlt 1`] = `[Error: A copy to vertex 12 has its source 13 vertices before it]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_dist_zero.mlt 1`] = `[Error: A copy to vertex 12 has its source 0 vertices before it]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_op_truncated.mlt 1`] = `[Error: The v2 stream ends inside its copy length]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_past_last_vertex.mlt 1`] = `[Error: A copy of 128 vertices to vertex 12 ends past the 27 vertices]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_single_backward.mlt 1`] = `[Error: The copy of one vertex to vertex 12 steps backwards]`;
+
+exports[`v2 malformed tiles > rejects predicted_copy_source_not_decoded.mlt 1`] = `[Error: A copy writes vertex 2 from vertex 3, which is not decoded before it]`;
+
+exports[`v2 malformed tiles > rejects predicted_count_varint_not_minimal.mlt 1`] = `[Error: The shared vertex count varint ends in a redundant zero byte]`;
+
 exports[`v2 malformed tiles > rejects predicted_empty_payload.mlt 1`] = `[Error: A Predicted vertex payload has no header byte]`;
 
 exports[`v2 malformed tiles > rejects predicted_escape_bits_cut_short.mlt 1`] = `[Error: The Rice bit data ends inside a codeword]`;
@@ -110,6 +148,16 @@ exports[`v2 malformed tiles > rejects predicted_header_reserved_bits.mlt 1`] = `
 
 exports[`v2 malformed tiles > rejects predicted_line_guess_3.mlt 1`] = `[Error: Predicted header byte 0x06 has the reserved line guess 3]`;
 
+exports[`v2 malformed tiles > rejects predicted_line_ref_byte_left_over.mlt 1`] = `[Error: A whole byte of line endpoint reference bits follows the last reference]`;
+
+exports[`v2 malformed tiles > rejects predicted_line_ref_index_past_slots.mlt 1`] = `[Error: A line endpoint reference names slot 7 of 5]`;
+
+exports[`v2 malformed tiles > rejects predicted_line_ref_missing_bit.mlt 1`] = `[Error: The line endpoint reference bits end inside a reference]`;
+
+exports[`v2 malformed tiles > rejects predicted_line_ref_padding_bit_set.mlt 1`] = `[Error: A padding bit of the line endpoint reference bits is set]`;
+
+exports[`v2 malformed tiles > rejects predicted_ops_len_past_payload.mlt 1`] = `[Error: The 127 bytes of copy ops run past the Predicted payload]`;
+
 exports[`v2 malformed tiles > rejects predicted_padding_bit_set.mlt 1`] = `[Error: A Rice padding bit is set]`;
 
 exports[`v2 malformed tiles > rejects predicted_parameter_byte_missing.mlt 1`] = `[Error: A Predicted payload of 1 bytes cannot hold 1 vertices]`;
@@ -117,6 +165,14 @@ exports[`v2 malformed tiles > rejects predicted_parameter_byte_missing.mlt 1`] =
 exports[`v2 malformed tiles > rejects predicted_physical_nonzero.mlt 1`] = `[Error: Encoding byte 0x14 has physical field 0b01, but Predicted defines its own payload layout]`;
 
 exports[`v2 malformed tiles > rejects predicted_run_alignment_padding_set.mlt 1`] = `[Error: A Rice padding bit is set]`;
+
+exports[`v2 malformed tiles > rejects predicted_shared_count_above_class.mlt 1`] = `[Error: The Start class shares 127 vertices, more than the 5 it has]`;
+
+exports[`v2 malformed tiles > rejects predicted_shared_count_below_copies.mlt 1`] = `[Error: The Start class leaves 1 residuals unread, so its shared vertex count is too low]`;
+
+exports[`v2 malformed tiles > rejects predicted_shared_count_without_copy.mlt 1`] = `[Error: The Point class reads more residuals than its shared vertex count leaves]`;
+
+exports[`v2 malformed tiles > rejects predicted_shared_start_without_copy.mlt 1`] = `[Error: The Start class reads more residuals than its shared vertex count leaves]`;
 
 exports[`v2 malformed tiles > rejects predicted_z_escape_width_above_32.mlt 1`] = `[Error: A Rice escape is 33 bits wide, more than 32]`;
 
@@ -127,6 +183,8 @@ exports[`v2 malformed tiles > rejects predicted_z_zero_flag_with_k.mlt 1`] = `[E
 exports[`v2 malformed tiles > rejects presence_nibble_above_shared_range.mlt 1`] = `[Error: The v2 type byte 0xb6 of column 0 has reserved presence nibble 11]`;
 
 exports[`v2 malformed tiles > rejects presence_nibble_reserved.mlt 1`] = `[Error: The v2 type byte 0x36 of column 0 has reserved presence nibble 3]`;
+
+exports[`v2 malformed tiles > rejects presence_rle_overrun.mlt 1`] = `[Error: Boolean RLE has a run past the 250 bytes of its 2000 bits]`;
 
 exports[`v2 malformed tiles > rejects raw_u32_byte_length_not_4n.mlt 1`] = `[Error: A raw 32-bit payload with count 1 takes 4 bytes, not 3]`;
 
