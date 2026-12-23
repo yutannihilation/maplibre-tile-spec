@@ -1,4 +1,5 @@
 import { readVarint02 } from "../codecs/varint.ts";
+import { decodeString } from "../decoding/decodingUtils.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 import { unpackNullable } from "../decoding/unpackNullableUtils.ts";
 import { type Column02, DataType02, presentBits02, type Strings02 } from "../v2/columns.ts";
@@ -16,8 +17,6 @@ import type {
 
 const TAG_V1 = 1;
 const TAG_V2 = 2;
-
-const utf8 = new TextDecoder();
 
 /**
  * Decodes the v2 layers of a tile into typed arrays.
@@ -138,7 +137,7 @@ function strings({ lengths, bytes }: Strings02): string[] {
     const values = new Array<string>(lengths.length);
     let start = 0;
     for (let i = 0; i < lengths.length; i++) {
-        values[i] = utf8.decode(bytes.subarray(start, start + lengths[i]));
+        values[i] = decodeString(bytes, start, start + lengths[i]);
         start += lengths[i];
     }
     return values;
