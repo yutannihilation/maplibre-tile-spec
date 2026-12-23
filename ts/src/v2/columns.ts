@@ -116,6 +116,9 @@ export type Column02 = IntColumn02 | BoolColumn02 | StringColumn02;
 
 /** The part of a column's encoding that the encoder cannot derive from its values. */
 export interface ColumnEncoding02 {
-    /** The physical encoding of the logical `None` data stream, or of a string column's lengths. */
-    physical: Physical02;
+    /**
+     * The physical encoding of the logical `None` data stream, or of a string column's lengths.
+     * `null` for a stream the encoder cannot write back yet, whose logical encoding has no physical field.
+     */
+    physical: Physical02 | null;
 }

@@ -93,7 +93,10 @@ export function encodeColumns02(
             head.set(name, offset.get());
             offset.add(name.length);
         }
-        const physical = encodings[i]?.physical ?? Physical02.VarInt;
+        const physical = encodings[i] === undefined ? Physical02.VarInt : encodings[i].physical;
+        if (physical === null) {
+            throw new Error(`Encoding column ${i} the way it was stored is not supported yet`);
+        }
         if (column.type === DataType02.String && "codes" in column) {
             throw new Error("Encoding the v2 Dict string layout is not supported yet");
         }

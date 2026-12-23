@@ -1,6 +1,6 @@
 import { decodePresence, PresenceCoding } from "../codecs/presence.ts";
 import { readVarint02 } from "../codecs/varint.ts";
-import { decodeZigZagInt32, decodeZigZagInt32Value } from "../codecs/zigZag.ts";
+import { decodeZigZagInt32Value } from "../codecs/zigZag.ts";
 import type IntWrapper from "../decoding/intWrapper.ts";
 import type BitVector from "../vector/flat/bitVector.ts";
 import {
@@ -15,15 +15,16 @@ import {
 } from "./columns.ts";
 import {
     decodeBoolValues02,
+    decodeI32Stream02,
     decodeStream02,
     decodeStreamHeader02,
     decodeStreamPayload02,
     decodeStrStream02,
     decodeU32Stream02,
     decodeU8Stream02,
-    storesDifferences02,
     Logical02,
     Physical02,
+    physicalOf02,
     type Stream02,
     StreamFamily02,
     StrLayout02,
@@ -178,7 +179,7 @@ function decodeStrings02(
     offset: IntWrapper,
     count: number,
     what: string,
-): { strings: { values: Strings02 } | { codes: Uint32Array; dictionary: Strings02 }; physical: Physical02 } {
+): { strings: { values: Strings02 } | { codes: Uint32Array; dictionary: Strings02 }; physical: Physical02 | null } {
     const leading = decodeStrStream02(data, offset, count);
     if (leading.layout !== StrLayout02.Plain && leading.layout !== StrLayout02.Dict) {
         throw new Error(`The v2 ${StrLayout02[leading.layout]} string layout is not supported yet`);
@@ -202,8 +203,7 @@ function decodeStrings02(
     const { lengths } = strings;
     // Bytes past the last string are allowed, so they are dropped here, after being checked as UTF-8.
     strings.bytes = strings.bytes.subarray(0, checkStrings02(lengths, strings.bytes, what));
-    // Only a leading stream with a physical field can be written back so far.
-    const physical = "physical" in leading.header ? leading.header.physical : Physical02.None;
+    const physical = physicalOf02(leading.header);
     if (leading.layout === StrLayout02.Plain) {
         return { strings: { values: strings }, physical };
     }
@@ -340,7 +340,7 @@ function scalarColumn(
     name: string,
     presence: ColumnPresence02,
     count: number,
-): { column: Column02; physical: Physical02 } {
+): { column: Column02; physical: Physical02 | null } {
     const pending = decodeStreamHeader02(data, offset, dataStreamFamily02(type), count);
     if (pending.header.numValues !== count) {
         const label = type === DataType02.Id ? "the id column" : `column "${name}"`;
@@ -356,9 +356,7 @@ function scalarColumn(
     }
     const stream = decodeStreamPayload02(data, offset, pending);
     const column = intColumn(type, name, presence, stream);
-    // Only a stream with a physical field can be written back so far.
-    const physical = "physical" in stream.header ? stream.header.physical : Physical02.None;
-    return { column, physical };
+    return { column, physical: physicalOf02(stream.header) };
 }
 
 /** Converts the data stream's words to the column's values, zigzag-decoding the signed types. */
@@ -369,21 +367,13 @@ function intColumn(type: IntDataType02, name: string, presence: ColumnPresence02
         case DataType02.UInt32:
             return { type, name, presence, values: decodeU32Stream02(stream) };
         case DataType02.Int32:
-            return { type, name, presence, values: decodeInt32s(stream) };
+            return { type, name, presence, values: decodeI32Stream02(stream) };
         case DataType02.UInt8:
             return { type, name, presence, values: decodeU8Stream02(stream) };
         case DataType02.Int8:
             // A byte zigzag-decodes to -128..=127, so every value fits.
             return { type, name, presence, values: Int8Array.from(decodeU8Stream02(stream), decodeZigZagInt32Value) };
     }
-}
-
-/** The values of an `Int32` column: differences add up to them, and any other word is one zigzag-encoded. */
-function decodeInt32s(stream: Stream02): Int32Array {
-    const words = decodeU32Stream02(stream);
-    return storesDifferences02(stream.header.logical)
-        ? new Int32Array(words.buffer, words.byteOffset, words.length)
-        : decodeZigZagInt32(words);
 }
 
 /** Reads a string column, whose leading stream numbers one value per feature with a value. */
@@ -393,7 +383,7 @@ function stringColumn(
     name: string,
     presence: ColumnPresence02,
     count: number,
-): { column: Column02; physical: Physical02 } {
+): { column: Column02; physical: Physical02 | null } {
     const { strings, physical } = decodeStrings02(data, offset, count, `column "${name}"`);
     return { column: { type: DataType02.String, name, presence, ...strings }, physical };
 }

@@ -1,7 +1,7 @@
 import { decodeFastPfor128 } from "../codecs/fastpfor/fastPfor128.ts";
 import { decodePresence, PresenceCoding, skipPresence } from "../codecs/presence.ts";
 import { readBigVarint02, readVarint02 } from "../codecs/varint.ts";
-import { decodeZigZagInt32Value, decodeZigZagInt64Value } from "../codecs/zigZag.ts";
+import { decodeZigZagInt32, decodeZigZagInt32Value, decodeZigZagInt64Value } from "../codecs/zigZag.ts";
 import { decodeUint32sLE } from "../decoding/decodingUtils.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 import type BitVector from "../vector/flat/bitVector.ts";
@@ -361,7 +361,6 @@ function presenceCoding(logical: Logical02): PresenceCoding {
 /**
  * Decodes the payload of a 32-bit integer stream, an `Int32` one or a string column's leading stream, to its values
  * as unsigned words.
- * {@link storesDifferences02} says whether a signed column reads them as they are or zigzag-decodes them.
  * Delta2 is not supported yet.
  */
 export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
@@ -382,11 +381,20 @@ export function decodeU32Stream02({ header, payload }: Stream02): Uint32Array {
 }
 
 /**
- * Whether a stream stores zigzag-encoded differences, which decode to the values themselves whatever the column's type.
- * The words of any other stream are the values, zigzag-encoded for a signed column.
+ * Decodes the payload of a signed 32-bit integer stream.
+ * Differences add up to the values themselves, and any other word is a value zigzag-encoded.
  */
-export function storesDifferences02(logical: Logical02): boolean {
-    return logical === Logical02.Delta || logical === Logical02.DeltaRle;
+export function decodeI32Stream02(stream: Stream02): Int32Array {
+    const words = decodeU32Stream02(stream);
+    const { logical } = stream.header;
+    return logical === Logical02.Delta || logical === Logical02.DeltaRle
+        ? new Int32Array(words.buffer, words.byteOffset, words.length)
+        : decodeZigZagInt32(words);
+}
+
+/** The physical encoding a stream's header names, or `null` for a logical encoding that defines its own payload layout. */
+export function physicalOf02(header: StreamHeader02): Physical02 | null {
+    return "physical" in header ? header.physical : null;
 }
 
 function decodeWords(physical: Physical02, numValues: number, payload: Uint8Array): Uint32Array {
