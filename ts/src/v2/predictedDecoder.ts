@@ -37,6 +37,9 @@ const Z_PARAMETER_MASK = 0x0f;
 /** Every z residual of the class is `0` and has no codeword. */
 const Z_ZERO_BIT = 0x10;
 const Z_RESERVED_BITS = 0xe0;
+const MAX_DIMENSION = 3;
+/** Stands in for a Rice parameter where a class writes no codeword for an axis. */
+const NO_CODEWORD = -1;
 
 export enum RunKind02 {
     Line,
@@ -148,8 +151,8 @@ export function decodePredicted02(
     const { classes, guesses } = classifyVertices02(runs, vertexCount, header);
     // The residuals each class still holds: its vertices, less the shared ones.
     const residualsLeft = new Array<number>(VERTEX_CLASS_COUNT).fill(0);
-    for (const c of classes) {
-        residualsLeft[c]++;
+    for (let i = 0; i < vertexCount; i++) {
+        residualsLeft[classes[i]]++;
     }
 
     const shares = header.copies || header.lineReferences;
@@ -169,40 +172,8 @@ export function decodePredicted02(
         }
     }
     const opsLength = header.copies && header.lineReferences ? readVarint02(payload, offset, "copy ops length") : null;
-
-    const kx = new Uint8Array(VERTEX_CLASS_COUNT);
-    const ky = new Uint8Array(VERTEX_CLASS_COUNT);
-    const kz = new Uint8Array(VERTEX_CLASS_COUNT);
-    const zIsZero = new Uint8Array(VERTEX_CLASS_COUNT);
-    let pos = offset.get();
-    for (let c = 0; c < VERTEX_CLASS_COUNT; c++) {
-        if (residualsLeft[c] === 0) {
-            continue;
-        }
-        if (pos + dimension - 1 > payload.length) {
-            throw new Error(
-                `The Predicted vertex payload ends before the Rice parameters of the ${VertexClass02[c]} class`,
-            );
-        }
-        kx[c] = payload[pos] & 0xf;
-        ky[c] = payload[pos] >> 4;
-        pos++;
-        if (dimension === 3) {
-            const byte = payload[pos++];
-            if ((byte & Z_RESERVED_BITS) !== 0) {
-                throw new Error(
-                    `The z parameter byte 0x${hexByte(byte)} of the ${VertexClass02[c]} class sets the reserved bits 7-5`,
-                );
-            }
-            kz[c] = byte & Z_PARAMETER_MASK;
-            zIsZero[c] = byte & Z_ZERO_BIT;
-            if (zIsZero[c] && kz[c] !== 0) {
-                throw new Error(
-                    `The z parameter byte 0x${hexByte(byte)} of the ${VertexClass02[c]} class sets the zero flag with a k of ${kz[c]}`,
-                );
-            }
-        }
-    }
+    const riceParameters = new Int8Array(MAX_DIMENSION * VERTEX_CLASS_COUNT);
+    let pos = readRiceParameters(payload, offset.get(), residualsLeft, dimension, riceParameters);
 
     // Without shared vertices the bit data runs to the end; with them, the copy ops and the reference bits follow it.
     let bitDataEnd = payload.length;
@@ -256,13 +227,10 @@ export function decodePredicted02(
             }
             residualsLeft[c]--;
             const guess = guesses[i];
-            vertices[at] =
-                guessComponent(vertices, i, guess, runStart, 0, dimension) + decodeZigZagInt32Value(bits.read(kx[c]));
-            vertices[at + 1] =
-                guessComponent(vertices, i, guess, runStart, 1, dimension) + decodeZigZagInt32Value(bits.read(ky[c]));
-            if (dimension === 3) {
-                const residual = zIsZero[c] ? 0 : decodeZigZagInt32Value(bits.read(kz[c]));
-                vertices[at + 2] = guessComponent(vertices, i, guess, runStart, 2, dimension) + residual;
+            for (let axis = 0; axis < dimension; axis++) {
+                const k = riceParameters[MAX_DIMENSION * c + axis];
+                const residual = k === NO_CODEWORD ? 0 : decodeZigZagInt32Value(bits.read(k));
+                vertices[at + axis] = guessComponent(vertices, i, guess, runStart, axis, dimension) + residual;
             }
         }
         if (c === VertexClass02.Start) {
@@ -284,6 +252,49 @@ export function decodePredicted02(
         );
     }
     return vertices;
+}
+
+/**
+ * Reads the Rice parameters of every class that holds a residual from `payload` at `pos`, and returns where they end.
+ * `parameters` gets `k` for each class and axis, or {@link NO_CODEWORD} where every z residual is `0`.
+ */
+function readRiceParameters(
+    payload: Uint8Array,
+    pos: number,
+    residuals: readonly number[],
+    dimension: 2 | 3,
+    parameters: Int8Array,
+): number {
+    for (let c = 0; c < VERTEX_CLASS_COUNT; c++) {
+        if (residuals[c] === 0) {
+            continue;
+        }
+        if (pos + dimension - 1 > payload.length) {
+            throw new Error(
+                `The Predicted vertex payload ends before the Rice parameters of the ${VertexClass02[c]} class`,
+            );
+        }
+        parameters[MAX_DIMENSION * c] = payload[pos] & 0xf;
+        parameters[MAX_DIMENSION * c + 1] = payload[pos] >> 4;
+        pos++;
+        if (dimension === 3) {
+            const byte = payload[pos++];
+            if ((byte & Z_RESERVED_BITS) !== 0) {
+                throw new Error(
+                    `The z parameter byte 0x${hexByte(byte)} of the ${VertexClass02[c]} class sets the reserved bits 7-5`,
+                );
+            }
+            const k = byte & Z_PARAMETER_MASK;
+            const zero = (byte & Z_ZERO_BIT) !== 0;
+            if (zero && k !== 0) {
+                throw new Error(
+                    `The z parameter byte 0x${hexByte(byte)} of the ${VertexClass02[c]} class sets the zero flag with a k of ${k}`,
+                );
+            }
+            parameters[MAX_DIMENSION * c + 2] = zero ? NO_CODEWORD : k;
+        }
+    }
+    return pos;
 }
 
 /** The first run from `from` on that holds a vertex, or `runs.length`. */
