@@ -359,11 +359,20 @@ class Copier02 {
         this.backward = this.nextBackward;
         this.remaining = this.nextLength;
         this.ringStart = -1;
-        for (let at = 0; at < this.rings.length && this.rings[at] <= this.source; at += 2) {
-            if (this.source < this.rings[at + 1]) {
-                this.ringStart = this.rings[at];
-                this.ringEnd = this.rings[at + 1];
+        // The last ring that starts at or before the source, found by bisection since a layer of polygons has many.
+        let low = 0;
+        let high = this.rings.length / 2;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (this.rings[2 * middle] <= this.source) {
+                low = middle + 1;
+            } else {
+                high = middle;
             }
+        }
+        if (low > 0 && this.source < this.rings[2 * low - 1]) {
+            this.ringStart = this.rings[2 * low - 2];
+            this.ringEnd = this.rings[2 * low - 1];
         }
         this.readOp(i + this.nextLength);
     }
