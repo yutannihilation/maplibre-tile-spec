@@ -93,7 +93,7 @@ export type Strings02 = {
 };
 
 /** A string column in the Plain layout. `values` has one string per feature with a value, in feature order. */
-export type PlainStringColumn02 = {
+type PlainStringColumn02 = {
     type: DataType02.String;
     name: string;
     presence: ColumnPresence02;
@@ -101,7 +101,7 @@ export type PlainStringColumn02 = {
 };
 
 /** A string column in the Dict layout. `codes` has one index into `dictionary` per feature with a value, in feature order. */
-export type DictStringColumn02 = {
+type DictStringColumn02 = {
     type: DataType02.String;
     name: string;
     presence: ColumnPresence02;

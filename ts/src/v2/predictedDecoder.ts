@@ -26,7 +26,7 @@ export interface PredictedHeader02 {
     runAligned: boolean;
 }
 
-export const START_GUESS_BIT = 0x01;
+const START_GUESS_BIT = 0x01;
 export const LINE_GUESS_SHIFT = 1;
 export const COPIES_BIT = 0x08;
 export const LINE_REFERENCES_BIT = 0x10;
