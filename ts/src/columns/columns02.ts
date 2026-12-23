@@ -57,7 +57,7 @@ function layerColumns(layer: Layer02, options: DecodeTileColumnsOptions): MltCol
     let ids: MltColumn<Float64Array> | undefined;
     for (const column of layer.columns) {
         const bits = presentBits(column.presence, layer.sharedPresence);
-        const present = bits === null ? undefined : copyBits(bits, featureCount);
+        const present = bits === null ? undefined : presentBytes(bits, featureCount);
         if (column.type === DataType02.Id) {
             ids = { values: Float64Array.from(unpackNullable(column.values, bits, 0)), present };
         } else if (wanted === undefined || wanted.includes(column.name)) {
@@ -131,13 +131,18 @@ function presentBits(presence: ColumnPresence02, sharedPresence: readonly BitVec
     }
 }
 
-/** The first `featureCount` bits of `bits` in bytes of their own, with the padding bits of the last byte cleared. */
-function copyBits(bits: BitVector, featureCount: number): Uint8Array {
+/**
+ * The first `featureCount` bits of `bits` in bytes of their own, with the padding bits of the last byte cleared.
+ * `undefined` when every bit is set, as the column contract leaves `present` out then.
+ */
+function presentBytes(bits: BitVector, featureCount: number): Uint8Array | undefined {
     const present = bits.getBuffer().slice(0, Math.ceil(featureCount / 8));
-    if (featureCount % 8 !== 0) {
-        present[present.length - 1] &= 0xff >> (8 - (featureCount % 8));
+    const lastMask = featureCount % 8 === 0 ? 0xff : 0xff >> (8 - (featureCount % 8));
+    if (present.length > 0) {
+        present[present.length - 1] &= lastMask;
     }
-    return present;
+    const full = present.every((byte, i) => byte === (i === present.length - 1 ? lastMask : 0xff));
+    return full ? undefined : present;
 }
 
 function strings({ lengths, bytes }: Strings02): string[] {
