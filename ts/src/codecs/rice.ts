@@ -6,6 +6,8 @@ export const MAX_RICE_PARAMETER = 15;
 const ESCAPE_WIDTH_BITS = 6;
 const MAX_ESCAPE_WIDTH = 32;
 const MAX_UINT32 = 0xffffffff;
+/** The longest codeword the four-byte read in `RiceReader.read` always holds, whatever bit it starts at. */
+const FAST_CODEWORD_BITS = 25;
 
 /**
  * Reads Rice codewords, filling each byte from its least significant bit.
@@ -18,6 +20,25 @@ export class RiceReader {
 
     /** Reads the next codeword, written with parameter `k`. */
     read(k: number): number {
+        // Most codewords are short, so one is first tried from the next four bytes at once.
+        // After the shift, at least 25 of their bits are left.
+        const data = this.data;
+        const byteIndex = this.bitPos >>> 3;
+        if (byteIndex + 4 <= data.length) {
+            const word =
+                (data[byteIndex] |
+                    (data[byteIndex + 1] << 8) |
+                    (data[byteIndex + 2] << 16) |
+                    (data[byteIndex + 3] << 24)) >>>
+                (this.bitPos & 7);
+            if (word !== 0) {
+                const zeros = 31 - Math.clz32(word & -word);
+                if (zeros < RICE_ESCAPE_Q && zeros + 1 + k <= FAST_CODEWORD_BITS) {
+                    this.bitPos += zeros + 1 + k;
+                    return (zeros << k) | ((word >>> (zeros + 1)) & ((1 << k) - 1));
+                }
+            }
+        }
         const q = this.quotient();
         if (q < RICE_ESCAPE_Q) {
             return (q << k) + this.bits(k);
