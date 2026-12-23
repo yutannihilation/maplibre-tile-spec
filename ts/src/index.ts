@@ -24,6 +24,9 @@ export type {
     VectorTileLike,
     VectorTilePoint,
 } from "./encoding/mltEncoder.ts";
+export { columnValue, geometryStarts } from "./columns/columnAccess.ts";
+export type { MltGeometryStarts } from "./columns/columnAccess.ts";
+export { decodeTileColumns02 } from "./columns/columns02.ts";
 export type {
     DecodeTileColumnsOptions,
     MltColumn,
@@ -31,6 +34,9 @@ export type {
     MltColumnTile,
     MltColumnType,
     MltGeometryColumns,
+    MltGeometryColumns2D,
+    MltGeometryColumns3D,
     MltGeometryLayout,
+    MltHeightMode,
     MltNamedColumn,
 } from "./columns/columnTypes.ts";

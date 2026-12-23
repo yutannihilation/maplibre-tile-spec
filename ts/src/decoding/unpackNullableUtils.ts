@@ -4,6 +4,8 @@ import BitVector from "../vector/flat/bitVector.ts";
  * Type constraint for TypedArray types that can be unpacked
  */
 export type TypedArrayConstructor =
+    | Int8ArrayConstructor
+    | Uint8ArrayConstructor
     | Int32ArrayConstructor
     | Uint32ArrayConstructor
     | BigInt64ArrayConstructor
@@ -12,6 +14,8 @@ export type TypedArrayConstructor =
     | Float64ArrayConstructor;
 
 export type TypedArrayInstance =
+    | Int8Array<ArrayBufferLike>
+    | Uint8Array<ArrayBufferLike>
     | Int32Array<ArrayBufferLike>
     | Uint32Array<ArrayBufferLike>
     | BigInt64Array<ArrayBufferLike>

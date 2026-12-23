@@ -44,7 +44,7 @@ export type MltGeometryLayout = MltGeometryColumns["layout"];
  * Offset arrays are cumulative; each level indexes into the next, the last one into the vertices.
  * Checking `layout` narrows to the arrays that layout has.
  */
-export type MltGeometryColumns = MltGeometryColumns2D;
+export type MltGeometryColumns = MltGeometryColumns2D | MltGeometryColumns3D;
 
 export type MltGeometryColumns2D = MltGeometryColumnsBase & {
     readonly dimension: 2;
@@ -52,7 +52,18 @@ export type MltGeometryColumns2D = MltGeometryColumnsBase & {
     readonly heightMode?: undefined;
 };
 
+/** What a `z` of `0` stands for: mean sea level, or the terrain under the vertex. */
+export type MltHeightMode = "absolute" | "ground";
+
+/** A v2 layer with z coordinates. A `z` is `z * 10^zStep` metres above the base its `heightMode` names. */
+export type MltGeometryColumns3D = MltGeometryColumnsBase & {
+    readonly dimension: 3;
+    readonly zStep: number;
+    readonly heightMode: MltHeightMode;
+};
+
 type MltGeometryColumnsBase = MltGeometryLayoutColumns & {
+    /** A `GEOMETRY_TYPE` per feature. A v2 layer may also hold `6`, a mesh, which `GEOMETRY_TYPE` does not name. */
     readonly types: Uint8Array;
     /** `dimension` values per vertex; a polygon ring's closing vertex is not stored. */
     readonly vertices: Int32Array;
@@ -91,7 +102,7 @@ type MltTessPolygonsWithOutlines = MltOffsets & MltTriangles & { readonly layout
 export type MltColumnLayer = {
     readonly name: string;
     readonly extent: number;
-    readonly version: 1;
+    readonly version: 1 | 2;
     readonly featureCount: number;
     readonly geometry: MltGeometryColumns;
     readonly ids?: MltColumn<Float64Array>;
