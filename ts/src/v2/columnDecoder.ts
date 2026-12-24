@@ -1,34 +1,10 @@
 import { decodePresence, PresenceCoding } from "../codecs/presence.ts";
 import { readVarint02 } from "../codecs/varint.ts";
-import { decodeZigZagInt32Value } from "../codecs/zigZag.ts";
 import type IntWrapper from "../decoding/intWrapper.ts";
 import type BitVector from "../vector/flat/bitVector.ts";
-import {
-    type Column02,
-    type ColumnEncoding02,
-    type ColumnPresence02,
-    DataType02,
-    dataStreamFamily02,
-    type IntDataType02,
-    type ScalarDataType02,
-    type Strings02,
-} from "./columns.ts";
-import {
-    decodeBoolValues02,
-    decodeI32Stream02,
-    decodeStream02,
-    decodeStreamHeader02,
-    decodeStreamPayload02,
-    decodeStrStream02,
-    decodeU32Stream02,
-    decodeU8Stream02,
-    Logical02,
-    Physical02,
-    physicalOf02,
-    type Stream02,
-    StreamFamily02,
-    StrLayout02,
-} from "./streamDecoder.ts";
+import { type Column02, type ColumnEncoding02, type ColumnPresence02, DataType02 } from "./columns.ts";
+import { decodeBody02 } from "./nestedDecoder.ts";
+import { countPresent02, readName02 } from "./valuesDecoder.ts";
 
 // The presence constants are the type byte's high nibble in place, as `typeByte & 0xf0` gives it.
 /** Every feature has a value. */
@@ -41,8 +17,6 @@ export const PRESENCE_FIRST_SHARED = 0x40;
 export const PRESENCE_LAST_SHARED = 0xa0;
 /** The nibble's lowest bit in place, so nibble `n` is `n * PRESENCE_STEP`. */
 export const PRESENCE_STEP = 0x10;
-
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * Reads the column section of a v2 layer body and moves `offset` past it.
@@ -75,7 +49,7 @@ export function decodeColumns02(
         if (type === DataType02.Id) {
             idColumn = i;
         } else {
-            name = readColumnName(data, offset, i);
+            name = readName02(data, offset, `column ${i}`);
             const holder = names.get(name);
             if (holder !== undefined) {
                 throw new Error(`The v2 column name "${name}" of column ${i} is already the name of column ${holder}`);
@@ -85,12 +59,11 @@ export function decodeColumns02(
 
         const presence = readPresence(data, offset, presenceBits, featureCount);
         const count = presentCount(presence, featureCount, sharedPresence);
-        const { column, physical } =
-            type === DataType02.String
-                ? stringColumn(data, offset, name, presence, count)
-                : scalarColumn(data, offset, type, name, presence, count);
-        columns.push(column);
-        encodings.push({ physical });
+        const what = type === DataType02.Id ? "the id column" : `column "${name}"`;
+        const encoding: ColumnEncoding02 = [];
+        const body = decodeBody02(data, offset, type, count, { what, depth: 1, countImplied: true }, encoding);
+        columns.push({ ...body, name, presence });
+        encodings.push(encoding);
     }
     return { columns, encodings };
 }
@@ -142,158 +115,12 @@ function readTypeByte(
         case DataType02.Int32:
         case DataType02.UInt32:
         case DataType02.String:
+        case DataType02.Struct:
+        case DataType02.List:
             return { type, presenceBits };
         default:
             throw new Error(`The v2 ${DataType02[type]} column type is not supported yet`);
     }
-}
-
-/** Reads a name field: a varint byte length, then that many bytes of UTF-8. */
-function readColumnName(data: Uint8Array, offset: IntWrapper, index: number): string {
-    const length = readVarint02(data, offset, `column ${index} name length`);
-    const start = offset.get();
-    const end = start + length;
-    if (end > data.length) {
-        throw new Error(`The v2 name of column ${index} overruns the data: ${end} > ${data.length}`);
-    }
-    offset.set(end);
-    return decodeName02(data.subarray(start, end), `name of column ${index}`);
-}
-
-/** Decodes the bytes of a layer or column name, which must be valid UTF-8. */
-export function decodeName02(bytes: Uint8Array, what: string): string {
-    try {
-        return strictUtf8.decode(bytes);
-    } catch {
-        throw new Error(`The v2 ${what} is not valid UTF-8`);
-    }
-}
-
-/**
- * Reads the stream set of a string column and moves `offset` past it.
- * Its leading stream numbers one value per feature with a value, `count` in all.
- * Only the Plain and Dict layouts are supported so far.
- */
-function decodeStrings02(
-    data: Uint8Array,
-    offset: IntWrapper,
-    count: number,
-    what: string,
-): { strings: { values: Strings02 } | { codes: Uint32Array; dictionary: Strings02 }; physical: Physical02 | null } {
-    const leading = decodeStrStream02(data, offset, count);
-    if (leading.layout !== StrLayout02.Plain && leading.layout !== StrLayout02.Dict) {
-        throw new Error(`The v2 ${StrLayout02[leading.layout]} string layout is not supported yet`);
-    }
-    const plain = leading.layout === StrLayout02.Plain;
-    // A dictionary's lengths number its distinct strings, and imply as many as there are codes.
-    const lengthsStream = plain ? leading : decodeStream02(data, offset, StreamFamily02.Int32, count);
-    const blob = decodeStream02(data, offset, StreamFamily02.Bytes, null);
-    const frontCoded = blob.header.logical === Logical02.FrontCoded;
-    // Checked before decoding, since a decoder allocates for the count the tile claims.
-    // Front coding stores two lengths per string.
-    const leadingCount = plain && frontCoded ? 2 * count : count;
-    if (leading.header.numValues !== leadingCount) {
-        throw new Error(
-            `The v2 ${plain ? "lengths" : "codes"} stream of ${what} has an explicit count of ${leading.header.numValues}, but its presence implies ${leadingCount}`,
-        );
-    }
-    const lengths = decodeU32Stream02(lengthsStream);
-    const whole = frontCoded ? decodeFrontCoded02(lengths, blob.payload, what) : { lengths, bytes: blob.payload };
-    // Bytes past the last string are allowed, so they are dropped here, after being checked as UTF-8.
-    const strings = {
-        lengths: whole.lengths,
-        bytes: whole.bytes.subarray(0, checkStrings02(whole.lengths, whole.bytes, what)),
-    };
-    const physical = physicalOf02(leading.header);
-    if (plain) {
-        return { strings: { values: strings }, physical };
-    }
-    const codes = decodeU32Stream02(leading);
-    const size = strings.lengths.length;
-    for (let i = 0; i < codes.length; i++) {
-        if (codes[i] >= size) {
-            throw new Error(`Code ${i} of ${what} names string ${codes[i]} of a dictionary of ${size}`);
-        }
-    }
-    return { strings: { codes, dictionary: strings }, physical };
-}
-
-/**
- * Rebuilds front-coded strings: `lengths` holds a shared-prefix length per string, then a suffix length per string,
- * and `suffixes` the suffixes back to back.
- * See https://maplibre.org/maplibre-tile-spec/encodings/#front-coding.
- */
-function decodeFrontCoded02(lengths: Uint32Array, suffixes: Uint8Array, what: string): Strings02 {
-    if (lengths.length % 2 !== 0) {
-        throw new Error(`The front-coded lengths of ${what} number ${lengths.length}, not two per string`);
-    }
-    const count = lengths.length / 2;
-    // The strings are measured before anything is allocated for them, since prefixes repeat bytes the blob holds once.
-    let total = 0;
-    let previous = 0;
-    let suffixEnd = 0;
-    for (let i = 0; i < count; i++) {
-        const prefix = lengths[i];
-        if (prefix > previous) {
-            throw new Error(
-                `String ${i} of ${what} shares a prefix of ${prefix} bytes with one of ${previous} before it`,
-            );
-        }
-        suffixEnd += lengths[count + i];
-        if (suffixEnd > suffixes.length) {
-            throw new Error(
-                `The suffix of string ${i} of ${what} ends at byte ${suffixEnd}, past the ${suffixes.length}-byte blob`,
-            );
-        }
-        previous = prefix + lengths[count + i];
-        total += previous;
-    }
-    if (suffixEnd !== suffixes.length) {
-        throw new Error(
-            `The suffixes of ${what} end at byte ${suffixEnd} of a ${suffixes.length}-byte blob, leaving bytes over`,
-        );
-    }
-    const bytes = new Uint8Array(total);
-    const entryLengths = new Uint32Array(count);
-    let start = 0;
-    let previousStart = 0;
-    let suffixStart = 0;
-    for (let i = 0; i < count; i++) {
-        const prefix = lengths[i];
-        const suffix = lengths[count + i];
-        bytes.copyWithin(start, previousStart, previousStart + prefix);
-        bytes.set(suffixes.subarray(suffixStart, suffixStart + suffix), start + prefix);
-        suffixStart += suffix;
-        entryLengths[i] = prefix + suffix;
-        previousStart = start;
-        start += prefix + suffix;
-    }
-    return { lengths: entryLengths, bytes };
-}
-
-/**
- * Throws unless `bytes` is valid UTF-8 and every string of `lengths` ends inside it on a character boundary.
- * Returns where the last string ends.
- */
-export function checkStrings02(lengths: Uint32Array, bytes: Uint8Array, what: string): number {
-    // Browsers validate UTF-8 only by decoding it, and native decoding beats a JS validator, dropped string and all.
-    try {
-        strictUtf8.decode(bytes);
-    } catch {
-        throw new Error(`The v2 Values blob of ${what} is not valid UTF-8`);
-    }
-    let end = 0;
-    for (let i = 0; i < lengths.length; i++) {
-        end += lengths[i];
-        if (end > bytes.length) {
-            throw new Error(`String ${i} of ${what} ends at byte ${end}, past the ${bytes.length}-byte Values blob`);
-        }
-        // A continuation byte follows the last byte of a character only inside a multi-byte one.
-        if (end < bytes.length && (bytes[end] & 0xc0) === 0x80) {
-            throw new Error(`String ${i} of ${what} ends at byte ${end}, inside a character`);
-        }
-    }
-    return end;
 }
 
 function readPresence(
@@ -312,80 +139,14 @@ function readPresence(
     return { kind: "shared", index: (presenceBits - PRESENCE_FIRST_SHARED) / PRESENCE_STEP };
 }
 
-/** Counts the features with a value, ignoring padding bits past `featureCount`. */
+/** Counts the features with a value. */
 function presentCount(presence: ColumnPresence02, featureCount: number, sharedPresence: readonly BitVector[]): number {
     switch (presence.kind) {
         case "all":
             return featureCount;
         case "inline":
-            return countPresent(presence.bits, featureCount);
+            return countPresent02(presence.bits);
         case "shared":
-            return countPresent(sharedPresence[presence.index], featureCount);
+            return countPresent02(sharedPresence[presence.index]);
     }
-}
-
-function countPresent(bits: BitVector, featureCount: number): number {
-    let count = 0;
-    for (let i = 0; i < featureCount; i++) {
-        if (bits.get(i)) {
-            count++;
-        }
-    }
-    return count;
-}
-
-/** Reads the one data stream of a scalar column, checking its count against the presence before its payload. */
-function scalarColumn(
-    data: Uint8Array,
-    offset: IntWrapper,
-    type: ScalarDataType02,
-    name: string,
-    presence: ColumnPresence02,
-    count: number,
-): { column: Column02; physical: Physical02 | null } {
-    const pending = decodeStreamHeader02(data, offset, dataStreamFamily02(type), count);
-    if (pending.header.numValues !== count) {
-        const label = type === DataType02.Id ? "the id column" : `column "${name}"`;
-        throw new Error(
-            `The v2 data stream of ${label} has an explicit count of ${pending.header.numValues}, but its presence implies ${count}`,
-        );
-    }
-    if (type === DataType02.Bool) {
-        // A Bool payload has no byte length, so it is decoded in the walk that finds its end.
-        // Its stream has no physical field either, and the encoder ignores a Bool column's encoding.
-        const values = decodeBoolValues02(data, offset, pending);
-        return { column: { type, name, presence, values }, physical: Physical02.None };
-    }
-    const stream = decodeStreamPayload02(data, offset, pending);
-    const column = intColumn(type, name, presence, stream);
-    return { column, physical: physicalOf02(stream.header) };
-}
-
-/** Converts the data stream's words to the column's values, zigzag-decoding the signed types. */
-function intColumn(type: IntDataType02, name: string, presence: ColumnPresence02, stream: Stream02): Column02 {
-    switch (type) {
-        case DataType02.Id:
-            return { type, name, presence, values: decodeU32Stream02(stream) };
-        case DataType02.UInt32:
-            return { type, name, presence, values: decodeU32Stream02(stream) };
-        case DataType02.Int32:
-            return { type, name, presence, values: decodeI32Stream02(stream) };
-        case DataType02.UInt8:
-            return { type, name, presence, values: decodeU8Stream02(stream) };
-        case DataType02.Int8:
-            // A byte zigzag-decodes to -128..=127, so every value fits.
-            return { type, name, presence, values: Int8Array.from(decodeU8Stream02(stream), decodeZigZagInt32Value) };
-    }
-}
-
-/** Reads a string column, whose leading stream numbers one value per feature with a value. */
-function stringColumn(
-    data: Uint8Array,
-    offset: IntWrapper,
-    name: string,
-    presence: ColumnPresence02,
-    count: number,
-): { column: Column02; physical: Physical02 | null } {
-    const { strings, physical } = decodeStrings02(data, offset, count, `column "${name}"`);
-    return { column: { type: DataType02.String, name, presence, ...strings }, physical };
 }

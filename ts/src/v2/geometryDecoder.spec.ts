@@ -7,6 +7,7 @@ import { GeoLayout02 } from "./geometryLayout.ts";
 import type { LayerHeader02 } from "./layerDecoder.ts";
 import { Logical02, Physical02, StreamFamily02 } from "./streamDecoder.ts";
 import { encodeStream02, encodeU32Stream02 } from "./streamEncoder.ts";
+import { FIXED_GUESSES } from "./v2TestUtils.ts";
 
 const POINTS_HEADER: LayerHeader02 = {
     name: "layer1",
@@ -47,8 +48,11 @@ describe("decodeGeometry02", () => {
 
     it("rejects a vertex count other than the feature count", () => {
         const data = encodeStream02(
-            { header: { logical: Logical02.Predicted, numValues: 2, zAxis: null }, payload: UNREAD_PAYLOAD },
-            StreamFamily02.Vertex,
+            {
+                header: { logical: Logical02.Predicted, numValues: 2, predicted: FIXED_GUESSES, zAxis: null },
+                payload: UNREAD_PAYLOAD,
+            },
+            StreamFamily02.Predicted,
             1,
         );
         expect(() => decodeGeometry02(data, new IntWrapper(0), POINTS_HEADER)).toThrow(
@@ -65,10 +69,10 @@ describe("decodeGeometry02", () => {
         );
         const threeVertices = encodeStream02(
             {
-                header: { logical: Logical02.Predicted, numValues: 3, zAxis: null },
-                payload: Uint8Array.of(0x00, 0x00),
+                header: { logical: Logical02.Predicted, numValues: 3, predicted: FIXED_GUESSES, zAxis: null },
+                payload: Uint8Array.of(0x00),
             },
-            StreamFamily02.Vertex,
+            StreamFamily02.Predicted,
             2_000_000_000,
         );
         const data = concatenateBuffers(partLengths, threeVertices);

@@ -7,32 +7,11 @@ import {
     getTestCases,
     writeActualOutput,
 } from "../../../test/synthetic/synthetic-test-utils/index.ts";
-import { unpackNullable, unpackNullableBoolean } from "../decoding/unpackNullableUtils.ts";
-import FeatureTable from "../vector/featureTable.ts";
-import BitVector from "../vector/flat/bitVector.ts";
-import { BooleanFlatVector } from "../vector/flat/booleanFlatVector.ts";
-import { Int32FlatVector } from "../vector/flat/int32FlatVector.ts";
-import { StringFlatVector } from "../vector/flat/stringFlatVector.ts";
 import { featureTablesToFeatureCollection } from "../vector/featureTablesToGeoJson.ts";
-import { createFlatGeometryVector } from "../vector/geometry/geometryVector.ts";
-import type Vector from "../vector/vector.ts";
-import IntWrapper from "../decoding/intWrapper.ts";
-import {
-    type BoolColumn02,
-    type ColumnPresence02,
-    DataType02,
-    type IntColumn02,
-    presentBits02,
-    type StringColumn02,
-    type Strings02,
-} from "./columns.ts";
-import type { GeometryEncoding02 } from "./geometryEncoder.ts";
-import { LAYOUT_LEVELS } from "./geometryLayout.ts";
-import { decodeLayer02, decodeLayerHeader02, type Layer02 } from "./layerDecoder.ts";
+import { decodeLayer02 } from "./layerDecoder.ts";
 import { encodeLayer02 } from "./layerEncoder.ts";
-import { decodePredictedHeader02 } from "./predictedDecoder.ts";
-import { decodeStream02, Physical02, StreamFamily02 } from "./streamDecoder.ts";
-import { bitsOf, readSynthetic, V2_SYNTHETICS, v2LayerBodies } from "./v2TestUtils.ts";
+import { toFeatureTable02 } from "./layerToFeatureTable.ts";
+import { readSynthetic, toBooleans, V2_SYNTHETICS, v2LayerBodies } from "./v2TestUtils.ts";
 
 /** Tiles with a part of v2 the TypeScript decoder does not support yet. */
 const NOT_SUPPORTED_YET = new Set([
@@ -198,16 +177,13 @@ const NOT_SUPPORTED_YET = new Set([
     "mvalues_u32",
     "mvalues_u64",
     "mvalues_u8",
-    "nested_explicit_count_where_implied",
     "nested_list_map",
-    "nested_list_struct",
     "nested_list_struct_interiors",
     "nested_map",
     "nested_map_str",
-    "nested_struct",
-    "nested_struct_presence_rle",
     "nested_struct_types",
     "point_morton_dictionary",
+    "point_morton_dictionary_16_bits",
     "poly_fpf_tes",
     "poly_hole_fpf_tes",
     "poly_hole_tes",
@@ -425,6 +401,7 @@ const DECODE_ONLY = new Set([
     "mix_3_mpoly_polyh_mpoly",
     "mix_3_polyh_mpoly_polyh",
     "mix_3_polyh_poly_polyh",
+    "nested_struct_presence_rle",
     "poly_multi",
     "poly_multi_morton_ring_no_morton",
     "poly_terrace_predicted",
@@ -484,6 +461,7 @@ const SUPPORTED = readdirSync(V2_SYNTHETICS)
 const NOT_CANONICAL = new Map([
     ["explicit_count_equal_to_implied", "writes an explicit count equal to the implied one"],
     ["id_explicit_count_equal_to_implied", "writes an explicit count equal to the implied one"],
+    ["nested_explicit_count_where_implied", "writes an explicit count equal to the implied one"],
     ["none_with_byte_length", "writes a byte length on a raw stream, which physical 0b00 leaves out"],
     ["presence_padding_bits_set", "sets the padding bits of an inline field, which decode as nothing"],
     ["presence_padding_bits_set_u32", "sets the padding bits of an inline field, which decode as nothing"],
@@ -537,114 +515,15 @@ describe("MLT v2 encoder - synthetic round trips", () => {
 });
 
 function toFeatures(bodies: Uint8Array[]) {
-    return featureTablesToFeatureCollection(bodies.map((body) => toFeatureTable(decodeLayer02(body))));
+    return featureTablesToFeatureCollection(bodies.map((body) => toFeatureTable02(decodeLayer02(body))));
 }
 
 function reencode(body: Uint8Array): Uint8Array {
-    const { header, sharedPresence, geometry, columns, columnEncodings } = decodeLayer02(body);
-    return encodeLayer02(
-        header,
-        geometry,
-        geometryEncodingOf(body),
-        sharedPresence.map(bitsOf),
-        columns,
-        columnEncodings,
-    );
-}
-
-function geometryEncodingOf(body: Uint8Array): GeometryEncoding02 {
-    const { header, rest } = decodeLayerHeader02(body);
-    const offset = new IntWrapper(0);
-    const typesStream =
-        header.uniformGeometryType === null
-            ? decodeStream02(rest, offset, StreamFamily02.Int32, header.featureCount).header
-            : undefined;
-    const lengthStreams = LAYOUT_LEVELS[header.geometryLayout].map(
-        () => decodeStream02(rest, offset, StreamFamily02.Int32, header.featureCount).header,
-    );
-    const { payload } = decodeStream02(rest, offset, StreamFamily02.Vertex, header.featureCount);
-    const first = lengthStreams[0];
-    return {
-        predicted: decodePredictedHeader02(payload[0]),
-        types: typesStream !== undefined && "physical" in typesStream ? typesStream.physical : Physical02.VarInt,
-        lengths: first !== undefined && "physical" in first ? first.physical : Physical02.VarInt,
-    };
+    const { header, sharedPresence, geometry, geometryEncoding, columns, columnEncodings } = decodeLayer02(body);
+    return encodeLayer02(header, geometry, geometryEncoding, sharedPresence.map(toBooleans), columns, columnEncodings);
 }
 
 async function decodeV2(mltFilePath: string) {
     const tile = new Uint8Array(await readFile(mltFilePath));
     return toFeatures(v2LayerBodies(tile)) as unknown as Record<string, unknown>;
-}
-
-function toFeatureTable({ header, sharedPresence, geometry, columns }: Layer02): FeatureTable {
-    const vector = createFlatGeometryVector(Uint32Array.from(geometry.types), geometry, undefined, geometry.vertices);
-    let ids: Int32FlatVector | undefined;
-    const properties: Vector[] = [];
-    for (const column of columns) {
-        if (column.type === DataType02.Bool) {
-            properties.push(toBooleanFlatVector(column, header.featureCount, sharedPresence));
-        } else if (column.type === DataType02.String) {
-            properties.push(toStringFlatVector(column, header.featureCount, sharedPresence));
-        } else if (column.type === DataType02.Id) {
-            ids = toFlatVector(column, header.featureCount, sharedPresence);
-        } else {
-            properties.push(toFlatVector(column, header.featureCount, sharedPresence));
-        }
-    }
-    return new FeatureTable(header.name, vector, ids, properties, header.extent);
-}
-
-/** Expands a string column to one string per feature. A feature without a value gets an empty one, hidden by its presence bit. */
-function toStringFlatVector(
-    column: StringColumn02,
-    featureCount: number,
-    sharedPresence: readonly BitVector[],
-): StringFlatVector {
-    const present = presentBits02(column.presence, sharedPresence);
-    const values = "codes" in column ? spellOut(column.codes, column.dictionary) : column.values;
-    const lengths = unpackNullable(values.lengths, present, 0);
-    const offsets = new Uint32Array(featureCount + 1);
-    for (let i = 0; i < featureCount; i++) {
-        offsets[i + 1] = offsets[i] + lengths[i];
-    }
-    return new StringFlatVector(column.name, offsets, values.bytes, present ?? undefined);
-}
-
-/** The strings that `codes` name in `dictionary`, back to back. */
-function spellOut(codes: Uint32Array, dictionary: Strings02): Strings02 {
-    const starts = [0];
-    for (const length of dictionary.lengths) {
-        starts.push(starts[starts.length - 1] + length);
-    }
-    const lengths = codes.map((code) => dictionary.lengths[code]);
-    const bytes = new Uint8Array(lengths.reduce((sum, length) => sum + length, 0));
-    let end = 0;
-    for (const code of codes) {
-        bytes.set(dictionary.bytes.subarray(starts[code], starts[code + 1]), end);
-        end += dictionary.lengths[code];
-    }
-    return { lengths, bytes };
-}
-
-/** Expands a column to one value per feature. A feature without a value gets `0`. */
-function toFlatVector(
-    column: IntColumn02,
-    featureCount: number,
-    sharedPresence: readonly BitVector[],
-): Int32FlatVector {
-    const present = presentBits02(column.presence, sharedPresence);
-    const signed = column.type === DataType02.Int8 || column.type === DataType02.Int32;
-    const values = signed ? Int32Array.from(column.values) : Uint32Array.from(column.values);
-    return new Int32FlatVector(column.name, unpackNullable(values, present, 0), present ?? featureCount);
-}
-
-/** Expands a bool column to one bit per feature. A feature without a value gets `false`. */
-function toBooleanFlatVector(
-    column: BoolColumn02,
-    featureCount: number,
-    sharedPresence: readonly BitVector[],
-): BooleanFlatVector {
-    const present = presentBits02(column.presence, sharedPresence);
-    const bits = unpackNullableBoolean(column.values.getBuffer(), column.values.size(), present);
-    return new BooleanFlatVector(column.name, new BitVector(bits, featureCount), present ?? featureCount);
 }

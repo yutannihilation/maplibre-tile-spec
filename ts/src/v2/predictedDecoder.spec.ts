@@ -9,7 +9,7 @@ import {
 } from "./predictedDecoder.ts";
 import { encodePredictedHeader02 } from "./predictedEncoder.ts";
 
-describe("Predicted header byte", () => {
+describe("Predicted header", () => {
     it("round-trips the start guess 1 and line guess 2 of the spec's example through 0x05", () => {
         const header: PredictedHeader02 = {
             startGuess: StartGuess02.RunStart,
@@ -37,47 +37,35 @@ describe("Predicted header byte", () => {
     });
 });
 
-describe("decodePredictedHeader02", () => {
-    it("rejects the reserved line guess 3", () => {
-        expect(() => decodePredictedHeader02(0x06)).toThrow("Predicted header byte 0x06 has the reserved line guess 3");
-    });
-
-    it("rejects a set reserved bit 6", () => {
-        expect(() => decodePredictedHeader02(0x40)).toThrow("Predicted header byte 0x40 sets the reserved bits 7-6");
-    });
-
-    it("rejects a set reserved bit 7", () => {
-        expect(() => decodePredictedHeader02(0x80)).toThrow("Predicted header byte 0x80 sets the reserved bits 7-6");
-    });
-});
-
 describe("decodePredicted02", () => {
+    const fixedGuesses = decodePredictedHeader02(0x00);
+
     it("rejects overlapping runs", () => {
         const runs = [
             { start: 0, length: 3, kind: RunKind02.Line },
             { start: 2, length: 2, kind: RunKind02.Line },
         ];
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 4, 2)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00), fixedGuesses, runs, [], 4, 2)).toThrow(
             "A run at vertex 2 starts before the run ahead of it ends at 3",
         );
     });
 
     it("rejects a run past the last vertex", () => {
         const runs = [{ start: 1, length: 3, kind: RunKind02.Ring }];
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 3, 2)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00), fixedGuesses, runs, [], 3, 2)).toThrow(
             "A run of 3 vertices at vertex 1 ends past the 3 vertices",
         );
     });
 
     it("rejects a payload that ends before the parameters of a class with vertices", () => {
         const runs = [{ start: 0, length: 4, kind: RunKind02.Ring }];
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x00), runs, [], 4, 2)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x00), fixedGuesses, runs, [], 4, 2)).toThrow(
             "The Predicted vertex payload ends before the Rice parameters of the Ring class",
         );
     });
 
     it("rejects a whole byte after the last codeword", () => {
-        expect(() => decodePredicted02(Uint8Array.of(0x00, 0x54, 0x2a, 0x29, 0x00), [], [], 1, 2)).toThrow(
+        expect(() => decodePredicted02(Uint8Array.of(0x54, 0x2a, 0x29, 0x00), fixedGuesses, [], [], 1, 2)).toThrow(
             "A whole byte of Rice bit data follows the last codeword",
         );
     });

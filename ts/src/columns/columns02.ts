@@ -106,21 +106,20 @@ function propertyColumn(
         case DataType02.UInt32:
             return { name, type: "u32", values: unpackNullable(column.values, bits, 0), present };
         case DataType02.String: {
-            if (!("codes" in column)) {
-                return {
-                    name,
-                    type: "string",
-                    values: perFeature(strings(column.values), bits, featureCount),
-                    present,
-                };
+            const stored = column.values;
+            if (!("codes" in stored)) {
+                return { name, type: "string", values: perFeature(strings(stored), bits, featureCount), present };
             }
-            const dictionary = strings(column.dictionary);
+            const dictionary = strings(stored.dictionary);
             if (stringCodes) {
-                return { name, type: "string", codes: unpackNullable(column.codes, bits, 0), dictionary, present };
+                return { name, type: "string", codes: unpackNullable(stored.codes, bits, 0), dictionary, present };
             }
-            const values = Array.from(column.codes, (code) => dictionary[code]);
+            const values = Array.from(stored.codes, (code) => dictionary[code]);
             return { name, type: "string", values: perFeature(values, bits, featureCount), present };
         }
+        case DataType02.Struct:
+        case DataType02.List:
+            throw new Error(`Column "${name}" is nested, which decodeTileColumns02 does not support yet`);
     }
 }
 

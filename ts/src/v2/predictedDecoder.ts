@@ -3,14 +3,14 @@ import { readVarint02 } from "../codecs/varint.ts";
 import { decodeZigZagInt32Value } from "../codecs/zigZag.ts";
 import IntWrapper from "../decoding/intWrapper.ts";
 
-/** The guess for the first vertex of a run, bit 0 of the header byte. */
+/** The guess for the first vertex of a run, bit 0 of the predicted header. */
 export enum StartGuess02 {
     Previous,
     /** The first vertex of the run before, or the origin for the first run. */
     RunStart,
 }
 
-/** The guess for a line part vertex from the third on, bits 1-2 of the header byte. `3` is reserved. */
+/** The guess for a line part vertex from the third on, bits 1-2 of the predicted header. `3` is reserved. */
 export enum LineGuess02 {
     Previous,
     ContinuedFromSix,
@@ -32,7 +32,6 @@ export const COPIES_BIT = 0x08;
 export const LINE_REFERENCES_BIT = 0x10;
 export const RUN_ALIGNED_BIT = 0x20;
 const LINE_GUESS_MASK = 0x3;
-const RESERVED_BITS = 0xc0;
 const Z_PARAMETER_MASK = 0x0f;
 /** Every z residual of the class is `0` and has no codeword. */
 const Z_ZERO_BIT = 0x10;
@@ -77,20 +76,18 @@ interface VertexPlan02 {
     guesses: Uint8Array;
 }
 
-export function decodePredictedHeader02(byte: number): PredictedHeader02 {
-    if ((byte & RESERVED_BITS) !== 0) {
-        throw new Error(`Predicted header byte 0x${hexByte(byte)} sets the reserved bits 7-6`);
-    }
-    const lineGuess = (byte >> LINE_GUESS_SHIFT) & LINE_GUESS_MASK;
+/** Reads the six `bits` of a predicted header. */
+export function decodePredictedHeader02(bits: number): PredictedHeader02 {
+    const lineGuess = (bits >> LINE_GUESS_SHIFT) & LINE_GUESS_MASK;
     if (lineGuess > LineGuess02.ContinuedFromThree) {
-        throw new Error(`Predicted header byte 0x${hexByte(byte)} has the reserved line guess 3`);
+        throw new Error(`Predicted header 0x${hexByte(bits)} has the reserved line guess 3`);
     }
     return {
-        startGuess: byte & START_GUESS_BIT,
+        startGuess: bits & START_GUESS_BIT,
         lineGuess,
-        copies: (byte & COPIES_BIT) !== 0,
-        lineReferences: (byte & LINE_REFERENCES_BIT) !== 0,
-        runAligned: (byte & RUN_ALIGNED_BIT) !== 0,
+        copies: (bits & COPIES_BIT) !== 0,
+        lineReferences: (bits & LINE_REFERENCES_BIT) !== 0,
+        runAligned: (bits & RUN_ALIGNED_BIT) !== 0,
     };
 }
 
@@ -142,12 +139,13 @@ export function classifyVertices02(
  */
 export function decodePredicted02(
     payload: Uint8Array,
+    header: PredictedHeader02,
     runs: readonly Run02[],
     pointFeatures: ArrayLike<number>,
     vertexCount: number,
     dimension: 2 | 3,
 ): Int32Array {
-    const header = readPredictedHeader02(payload, vertexCount);
+    checkPredictedPayload02(payload, header, vertexCount);
     const { classes, guesses } = classifyVertices02(runs, vertexCount, header);
     // The residuals each class still holds: its vertices, less the shared ones.
     const residualsLeft = new Array<number>(VERTEX_CLASS_COUNT).fill(0);
@@ -156,7 +154,7 @@ export function decodePredicted02(
     }
 
     const shares = header.copies || header.lineReferences;
-    const offset = new IntWrapper(1);
+    const offset = new IntWrapper(0);
     if (shares) {
         for (let c = 0; c < VERTEX_CLASS_COUNT; c++) {
             if (residualsLeft[c] === 0) {
@@ -513,19 +511,14 @@ export function guessComponent(
 }
 
 /**
- * Reads the header byte of a Predicted payload and rejects a vertex count the payload is too short for, before anything is allocated for it.
+ * Rejects a vertex count the payload is too short for, before anything is allocated for it.
  * A vertex takes at least one bit per axis, or one bit as a line endpoint reference. With copies, a few bytes can hold any number of vertices.
  */
-export function readPredictedHeader02(payload: Uint8Array, vertexCount: number): PredictedHeader02 {
-    if (payload.length === 0) {
-        throw new Error("A Predicted vertex payload has no header byte");
-    }
-    const header = decodePredictedHeader02(payload[0]);
-    const maxVertices = (header.lineReferences ? 8 : 4) * Math.max(payload.length - 1, 0);
+export function checkPredictedPayload02(payload: Uint8Array, header: PredictedHeader02, vertexCount: number): void {
+    const maxVertices = (header.lineReferences ? 8 : 4) * payload.length;
     if (!header.copies && vertexCount > maxVertices) {
         throw new Error(`A Predicted payload of ${payload.length} bytes cannot hold ${vertexCount} vertices`);
     }
-    return header;
 }
 
 /**

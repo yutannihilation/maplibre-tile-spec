@@ -356,6 +356,15 @@ fn generate_geometry(w: &mut SynthWriter) {
         .vertex_offsets(E::delta_rle_varint())
         .geos(morton_curve().into_iter().map(Point))
         .write(w, "point_morton_dictionary-rust");
+    // v2 stores no `bits`, so a decoder reads all 16 bits of each axis: `max + shift` is 2^16 - 1 here.
+    geo_varint()
+        .vertex_buffer_type(VertexBufferType::Morton)
+        .vertex_offsets(E::delta_rle_varint())
+        .no_v1()
+        .geos(
+            [(-1, -1), (65_534, -1), (-1, 65_534), (65_534, 65_534)].map(|(x, y)| Point::new(x, y)),
+        )
+        .write(w, "point_morton_dictionary_16_bits");
     // Split the Morton curve at a different place so that the rings are different lengths,
     // use one as the shell and one as the hole of a single and multi-polygon.
     let quarter = mc.len() / 4;
@@ -1765,6 +1774,18 @@ fn generate_nested_paths(w: &mut SynthWriter) {
         .no_v1()
         .add_nested(StagedNested::new("obj", StagedInterior::Struct(obj)))
         .write(w, "nested_struct_presence_rle");
+
+    // 7 structs around a leaf, the 8 levels the format allows. No node stores presence.
+    let mut inner = i32_leaf(None, vec![1, 2]);
+    for name in ["h", "g", "f", "e", "d", "c"] {
+        inner = struct_node(None, [(name, inner)]);
+    }
+    let deepest = StagedStruct::new(None, [("b", inner)]);
+    geo_varint()
+        .no_v1()
+        .geos([P1, P2])
+        .add_nested(StagedNested::new("a", StagedInterior::Struct(deepest)))
+        .write(w, "nested_max_depth");
 
     // Feature 1 has no `items`, feature 2 has an empty list, and the second map of feature 3 is null.
     // Counts below a list are explicit, so every map stream stores its count.

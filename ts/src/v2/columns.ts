@@ -42,11 +42,18 @@ export function presentBits02(presence: ColumnPresence02, sharedPresence: readon
     }
 }
 
-/** The data types stored as one integer stream: one byte per value for 8-bit types, 32-bit words for the others. */
-export type IntDataType02 = DataType02.Id | DataType02.Int8 | DataType02.UInt8 | DataType02.Int32 | DataType02.UInt32;
+/** The data types whose values are streams of the column or node itself, not nodes below it. */
+export type LeafDataType02 =
+    | DataType02.Id
+    | DataType02.Bool
+    | DataType02.Int8
+    | DataType02.UInt8
+    | DataType02.Int32
+    | DataType02.UInt32
+    | DataType02.String;
 
 /** The data types stored as one data stream. */
-export type ScalarDataType02 = IntDataType02 | DataType02.Bool;
+export type ScalarDataType02 = Exclude<LeafDataType02, DataType02.String>;
 
 export function dataStreamFamily02(type: ScalarDataType02): StreamFamily02 {
     switch (type) {
@@ -62,37 +69,6 @@ export function dataStreamFamily02(type: ScalarDataType02): StreamFamily02 {
     }
 }
 
-/** The value array of each data type, as in `columns/columnTypes.ts`. */
-type IntValues02 = {
-    [DataType02.Id]: Uint32Array;
-    [DataType02.Int8]: Int8Array;
-    [DataType02.UInt8]: Uint8Array;
-    [DataType02.Int32]: Int32Array;
-    [DataType02.UInt32]: Uint32Array;
-};
-
-/**
- * An id column or an integer property column.
- * `values` has one entry per feature with a value, in feature order.
- * `name` is `""` for an id column, which has no name field.
- */
-export type IntColumn02 = {
-    [T in IntDataType02]: {
-        type: T;
-        name: string;
-        presence: ColumnPresence02;
-        values: IntValues02[T];
-    };
-}[IntDataType02];
-
-/** A bool property column, whose `values` hold one bit per feature with a value, in feature order. */
-export type BoolColumn02 = {
-    type: DataType02.Bool;
-    name: string;
-    presence: ColumnPresence02;
-    values: BitVector;
-};
-
 /**
  * UTF-8 strings back to back, as the Plain layout stores them.
  * Kept as bytes so that each string is decoded when it is read, not all of them up front.
@@ -104,33 +80,62 @@ export type Strings02 = {
     bytes: Uint8Array;
 };
 
-/** A string column in the Plain layout. `values` has one string per feature with a value, in feature order. */
-type PlainStringColumn02 = {
-    type: DataType02.String;
-    name: string;
-    presence: ColumnPresence02;
-    values: Strings02;
-};
-
-/** A string column in the Dict layout. `codes` has one index into `dictionary` per feature with a value, in feature order. */
-type DictStringColumn02 = {
-    type: DataType02.String;
-    name: string;
-    presence: ColumnPresence02;
+/** Strings as the Dict layout stores them: the distinct ones, and for each value the index of its string among them. */
+export type DictStrings02 = {
     codes: Uint32Array;
-    /** The distinct strings. */
     dictionary: Strings02;
 };
 
-export type StringColumn02 = PlainStringColumn02 | DictStringColumn02;
+/** How the values of each data type are kept, one per present feature and in feature order. */
+type ValuesByType02 = {
+    [DataType02.Id]: Uint32Array;
+    /** One bit per value. */
+    [DataType02.Bool]: BitVector;
+    [DataType02.Int8]: Int8Array;
+    [DataType02.UInt8]: Uint8Array;
+    [DataType02.Int32]: Int32Array;
+    [DataType02.UInt32]: Uint32Array;
+    [DataType02.String]: Strings02 | DictStrings02;
+    /** At least one field, each name once. */
+    [DataType02.Struct]: StructField02[];
+    [DataType02.List]: List02;
+};
 
-export type Column02 = IntColumn02 | BoolColumn02 | StringColumn02;
+export type ColumnType02 = keyof ValuesByType02;
 
-/** The part of a column's encoding that the encoder cannot derive from its values. */
-export interface ColumnEncoding02 {
-    /**
-     * The physical encoding of the logical `None` data stream, or of a string column's lengths.
-     * `null` for a stream the encoder cannot write back yet, whose logical encoding has no physical field.
-     */
-    physical: Physical02 | null;
-}
+/** The data types of the nodes below the root of a nested column. */
+export type NodeType02 = Exclude<ColumnType02, DataType02.Id>;
+
+/** Values with their data type, which says how they are kept. */
+export type Values02<T extends ColumnType02 = ColumnType02> = {
+    [K in T]: { type: K; values: ValuesByType02[K] };
+}[T];
+
+/** A node below the root of a nested column. */
+export type Node02 = Values02<NodeType02> & {
+    /** One bit per value the parent holds, or `undefined` when all of them are present. */
+    presence: BitVector | undefined;
+};
+
+export type StructField02 = Node02 & { name: string };
+
+export type List02 = {
+    /** The number of elements of each list, `0` for an empty one. A null list has none. */
+    lengths: Uint32Array;
+    /** Holds the elements of all lists back to back. */
+    element: Node02;
+};
+
+/** An id or property column. `name` is `""` for an id column, which has no name field. */
+export type Column02<T extends ColumnType02 = ColumnType02> = Values02<T> & {
+    name: string;
+    presence: ColumnPresence02;
+};
+
+/**
+ * The part of a column's encoding that the encoder cannot derive from its values:
+ * the physical encoding of each of its `Int32` streams, in stored order, depth first for a nested column.
+ * Such a stream holds the values of a 32-bit integer type, or the lengths of strings or lists.
+ * `null` stands for a stream the encoder cannot write back yet, whose logical encoding has no physical field.
+ */
+export type ColumnEncoding02 = (Physical02 | null)[];
