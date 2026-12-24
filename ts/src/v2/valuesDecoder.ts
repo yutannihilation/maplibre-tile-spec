@@ -23,8 +23,9 @@ import {
     decodeU8Stream02,
     Logical02,
     type PendingStream02,
-    physicalOf02,
+    type Physical02,
     type Stream02,
+    type StreamHeader02,
     StreamFamily02,
     StrLayout02,
 } from "./streamDecoder.ts";
@@ -72,7 +73,7 @@ function decodeScalars(
         case DataType02.UInt32:
             return { type, values: decodeAndRecordU32(stream, encoding) };
         case DataType02.Int32:
-            encoding.push(physicalOf02(stream.header));
+            encoding.push(writtenBackAs(stream.header));
             return { type, values: decodeI32Stream02(stream) };
         case DataType02.UInt8:
             return { type, values: decodeU8Stream02(stream) };
@@ -113,10 +114,18 @@ export function decodeCountedHeader02(
     return pending;
 }
 
-/** Decodes an `Int32` stream and adds its physical encoding to `encoding`. */
+/** Decodes an `Int32` stream and adds how it was stored to `encoding`. */
 export function decodeAndRecordU32(stream: Stream02, encoding: ColumnEncoding02): Uint32Array {
-    encoding.push(physicalOf02(stream.header));
+    encoding.push(writtenBackAs(stream.header));
     return decodeU32Stream02(stream);
+}
+
+/**
+ * The physical encoding that writes a stream back as it was stored, or `null` when the encoder cannot yet.
+ * It writes logical None only, so that a stream stored any other way would come back as different bytes.
+ */
+function writtenBackAs(header: StreamHeader02): Physical02 | null {
+    return header.logical === Logical02.None ? header.physical : null;
 }
 
 /**
@@ -151,7 +160,9 @@ function decodeStrings(
         );
     }
     // The leading stream is recorded first, as the encoder writes it first.
-    const leadingWords = decodeAndRecordU32(leading, encoding);
+    // It writes a raw blob, so it cannot write back the two lengths per string of a front-coded one either.
+    const leadingWords = decodeU32Stream02(leading);
+    encoding.push(plain && frontCoded ? null : writtenBackAs(leading.header));
     const lengths = plain ? leadingWords : decodeAndRecordU32(lengthsStream, encoding);
     const whole = frontCoded ? decodeFrontCoded02(lengths, blob.payload, what) : { lengths, bytes: blob.payload };
     // Bytes past the last string are allowed, so they are dropped here, after being checked as UTF-8.

@@ -406,11 +406,6 @@ export function decodeI32Stream02(stream: Stream02): Int32Array {
         : decodeZigZagInt32(words);
 }
 
-/** The physical encoding a stream's header names, or `null` for a logical encoding that defines its own payload layout. */
-export function physicalOf02(header: StreamHeader02): Physical02 | null {
-    return "physical" in header ? header.physical : null;
-}
-
 function decodeWords(physical: Physical02, numValues: number, payload: Uint8Array): Uint32Array {
     if (physical === Physical02.FastPfor128) {
         return decodeFastPfor128(payload, numValues, payload.length, new IntWrapper(0));

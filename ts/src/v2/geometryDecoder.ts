@@ -22,7 +22,7 @@ export type GeometryEncoding02 = {
     predicted: PredictedHeader02;
     /**
      * The physical encoding of each `Int32` stream, in stored order: the types, if stored, then each level's lengths.
-     * `null` for a stream the encoder cannot write back yet, whose logical encoding has no physical field.
+     * `null` for a stream the encoder cannot write back yet, stored with a logical encoding other than None.
      */
     physicals: (Physical02 | null)[];
 };

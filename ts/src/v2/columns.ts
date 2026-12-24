@@ -136,6 +136,7 @@ export type Column02<T extends ColumnType02 = ColumnType02> = Values02<T> & {
  * The part of a column's encoding that the encoder cannot derive from its values:
  * the physical encoding of each of its `Int32` streams, in stored order, depth first for a nested column.
  * Such a stream holds the values of a 32-bit integer type, or the lengths of strings or lists.
- * `null` stands for a stream the encoder cannot write back yet, whose logical encoding has no physical field.
+ * `null` stands for a stream the encoder cannot write back yet: one stored with a logical encoding other than None,
+ * or the lengths of a front-coded blob.
  */
 export type ColumnEncoding02 = (Physical02 | null)[];
